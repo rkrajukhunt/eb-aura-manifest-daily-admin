@@ -1,0 +1,143 @@
+import 'server-only';
+
+import { existsSync, readFileSync } from 'node:fs';
+
+import pg from 'pg';
+
+import { ConfigError, dbConfig, type DbConfig } from './env';
+
+/**
+ * The dashboard's only door into Aura's database — and it is READ ONLY.
+ *
+ * Every query runs inside `BEGIN READ ONLY`, so Postgres itself refuses any
+ * INSERT, UPDATE, DELETE or DDL that could ever slip in here, whatever role the
+ * connection string carries. A statement timeout keeps a slow page from
+ * holding a pooler slot the backend needs.
+ *
+ * The pool is cached on globalThis so dev-mode hot reloads reuse it instead of
+ * leaking a pool (and its connections) per edit.
+ */
+
+const STATEMENT_TIMEOUT = '20s';
+const OID = { timestamptz: 1184, timestamp: 1114, date: 1082, int8: 20 } as const;
+
+declare global {
+  var __auraAdminPool: { pool: pg.Pool; key: string } | undefined;
+}
+
+/** Timestamps cross into React as ISO strings: serialisable and unambiguous. */
+const types = {
+  getTypeParser(oid: number, format?: 'text' | 'binary') {
+    if (oid === OID.timestamptz) return (value: string) => new Date(value).toISOString();
+    // GoTrue stores some columns as `timestamp` (no zone) in UTC.
+    if (oid === OID.timestamp) {
+      return (value: string) => new Date(`${value.replace(' ', 'T')}Z`).toISOString();
+    }
+    if (oid === OID.date) return (value: string) => value;
+    if (oid === OID.int8) return (value: string) => Number(value);
+    return pg.types.getTypeParser(oid, format);
+  },
+} as pg.CustomTypesConfig;
+
+function isLocal(connectionString: string): boolean {
+  try {
+    const host = new URL(connectionString).hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `sslmode` in the URL would override the `ssl` option below (and node-postgres
+ * now reads `require` as verify-full, which rejects Supabase's chain without
+ * its CA). TLS is configured explicitly instead, the same way the backend's
+ * migrate script does it.
+ */
+function withoutSslParams(connectionString: string): string {
+  try {
+    const url = new URL(connectionString);
+    for (const key of ['sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'ssl']) {
+      url.searchParams.delete(key);
+    }
+    return url.toString();
+  } catch {
+    return connectionString;
+  }
+}
+
+function sslOptions(config: DbConfig): pg.PoolConfig['ssl'] {
+  if (isLocal(config.DATABASE_URL)) return false;
+  const caPath = config.DATABASE_SSL_CA;
+  if (caPath && existsSync(caPath)) {
+    return { rejectUnauthorized: true, ca: readFileSync(caPath, 'utf8') };
+  }
+  // Encrypted but unverified — the backend's default too. Set DATABASE_SSL_CA
+  // to the Supabase CA certificate (Dashboard → Database → SSL) to verify.
+  return { rejectUnauthorized: false };
+}
+
+function getPool(): { pool: pg.Pool; config: DbConfig } {
+  const result = dbConfig();
+  if (!result.ok) throw new ConfigError(result.problems);
+  const config = result.value;
+
+  const key = `${config.DATABASE_URL}|${config.DATABASE_SSL_CA ?? ''}`;
+  if (globalThis.__auraAdminPool?.key === key) {
+    return { pool: globalThis.__auraAdminPool.pool, config };
+  }
+  void globalThis.__auraAdminPool?.pool.end().catch(() => undefined);
+
+  const pool = new pg.Pool({
+    connectionString: withoutSslParams(config.DATABASE_URL),
+    ssl: sslOptions(config),
+    // Small on purpose: this shares Supabase's pooler with the backend.
+    max: 4,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    application_name: 'aura-admin',
+    types,
+  });
+  // An idle client erroring (pooler restart) must not crash the server.
+  pool.on('error', (err) => console.error('[admin/db] idle client error:', err.message));
+
+  globalThis.__auraAdminPool = { pool, key };
+  return { pool, config };
+}
+
+export type Query = <T extends pg.QueryResultRow>(
+  text: string,
+  values?: readonly unknown[],
+) => Promise<T[]>;
+
+/**
+ * Runs `work` inside one read-only transaction and returns its result. Use
+ * one call per page so every number on it comes from the same snapshot.
+ */
+export async function readOnly<T>(
+  work: (query: Query, context: { timeZone: string }) => Promise<T>,
+): Promise<T> {
+  const { pool, config } = getPool();
+  const client = await pool.connect();
+  try {
+    // REPEATABLE READ: one consistent snapshot, so totals and lists on a page
+    // always agree with each other.
+    await client.query('begin transaction isolation level repeatable read read only');
+    await client.query(`set local statement_timeout = '${STATEMENT_TIMEOUT}'`);
+    await client.query(`set local time zone 'UTC'`);
+
+    const query: Query = async <R extends pg.QueryResultRow>(
+      text: string,
+      values: readonly unknown[] = [],
+    ) => (await client.query<R>(text, values as unknown[])).rows;
+
+    const result = await work(query, { timeZone: config.ADMIN_TIMEZONE });
+    await client.query('commit');
+    return result;
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}

@@ -1,0 +1,7 @@
+# next.js
+.next/
+out/
+next-env.d.ts
+
+# local env — names are documented in .env.example
+.env*.local

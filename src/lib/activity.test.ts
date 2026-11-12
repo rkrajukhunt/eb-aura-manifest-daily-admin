@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import {
+  ACTION_KEYS,
+  ACTIONS,
+  activityUnionSql,
+  actionInfo,
+  describeAction,
+  isActionKey,
+} from './activity.ts';
+
+const sources = (sql: string) => sql.split('\nunion all\n');
+const placeholders = (sql: string) => new Set(sql.match(/\$\d+/g) ?? []);
+
+describe('activityUnionSql', () => {
+  it('without filters, binds nothing', () => {
+    const sql = activityUnionSql({ includeSystem: false });
+    assert.equal(placeholders(sql).size, 0);
+  });
+
+  it('every source filters out rows with no timestamp', () => {
+    for (const source of sources(activityUnionSql({ includeSystem: true }))) {
+      assert.match(source, / is not null/);
+    }
+  });
+
+  it('applies the since and user filters to EVERY source', () => {
+    const sql = activityUnionSql({ includeSystem: true, sinceParam: 3, userParam: 7 });
+    assert.deepEqual([...placeholders(sql)].sort(), ['$3', '$7']);
+    for (const source of sources(sql)) {
+      assert.match(source, />= \$3::timestamptz/);
+      assert.match(source, /= \$7::uuid/);
+    }
+  });
+
+  it('user-only mode leaves out the system sources', () => {
+    const userOnly = activityUnionSql({ includeSystem: false });
+    const all = activityUnionSql({ includeSystem: true });
+    assert.ok(sources(all).length > sources(userOnly).length);
+    assert.doesNotMatch(userOnly, /'notification_sent'/);
+    assert.doesNotMatch(userOnly, /'subscription_store'/);
+    assert.match(all, /'notification_sent'/);
+    assert.match(all, /'subscription_store'/);
+  });
+
+  it('emits every action in the catalogue, and nothing else', () => {
+    const sql = activityUnionSql({ includeSystem: true });
+    for (const key of ACTION_KEYS) assert.match(sql, new RegExp(`'${key}'`), key);
+    // The action column is the third select item: a quoted snake_case literal
+    // or one branch of the generation CASE. Every one must be a known key.
+    const emitted = [
+      ...sql.matchAll(/select [^,]+, [^,]+(?:\([^)]*\))?, '([a-z_]+)'/g),
+      ...sql.matchAll(/then '([a-z_]+)'|else '([a-z_]+)'/g),
+    ].map((m) => m[1] ?? m[2]);
+    assert.ok(emitted.length >= ACTION_KEYS.length - 4);
+    for (const name of emitted) assert.ok(isActionKey(name!), `unknown action ${name}`);
+  });
+
+  it('never counts cron-made generation as her activity', () => {
+    const sql = activityUnionSql({ includeSystem: true });
+    assert.match(sql, /j\.artifact in \('letter', 'ondemand', 'refine', 'affirmation_guided'\)/);
+  });
+
+  it('rejects a bad placeholder index instead of emitting broken SQL', () => {
+    assert.throws(() => activityUnionSql({ includeSystem: false, sinceParam: 0 }));
+    assert.throws(() => activityUnionSql({ includeSystem: false, userParam: 1.5 }));
+  });
+
+  it('balances its parentheses', () => {
+    const sql = activityUnionSql({ includeSystem: true, sinceParam: 1, userParam: 2 });
+    let depth = 0;
+    for (const ch of sql) {
+      if (ch === '(') depth += 1;
+      if (ch === ')') depth -= 1;
+      assert.ok(depth >= 0);
+    }
+    assert.equal(depth, 0);
+  });
+});
+
+describe('action catalogue', () => {
+  it('only notifications sent and store-side billing are system events', () => {
+    const system = ACTION_KEYS.filter((key) => ACTIONS[key].system).sort();
+    assert.deepEqual(system, ['notification_sent', 'subscription_store']);
+  });
+
+  it('knows its own keys', () => {
+    assert.equal(isActionKey('gratitude_written'), true);
+    assert.equal(isActionKey('toString'), false);
+    assert.equal(isActionKey('drop table'), false);
+  });
+
+  it('falls back gracefully on an unknown action', () => {
+    assert.equal(actionInfo('some_new_thing').label, 'some new thing');
+  });
+});
+
+describe('describeAction', () => {
+  it('folds the detail into the label', () => {
+    assert.equal(describeAction('signed_in', 'google'), 'Signed in with Google');
+    assert.equal(describeAction('signed_in', 'apple'), 'Signed in with Apple');
+    assert.equal(describeAction('letter_requested', 'failed'), 'Requested their letter · failed');
+    assert.equal(
+      describeAction('manifest_requested', 'succeeded'),
+      'Manifested a desire · delivered',
+    );
+    assert.equal(
+      describeAction('notification_opened', 'arrival'),
+      'Opened a notification · arrival',
+    );
+    assert.equal(describeAction('onboarding_answered', '1'), 'Answered onboarding (1 answer)');
+    assert.equal(describeAction('onboarding_answered', '9'), 'Answered onboarding (9 answers)');
+  });
+
+  it('names subscription events in plain words', () => {
+    assert.equal(describeAction('subscription_app', 'INITIAL_PURCHASE'), 'Started a subscription');
+    assert.equal(describeAction('subscription_store', 'EXPIRATION'), 'Subscription expired');
+    assert.equal(
+      describeAction('subscription_store', 'SOMETHING_NEW'),
+      'Subscription: something new',
+    );
+  });
+
+  it('uses the bare label when there is no detail', () => {
+    assert.equal(describeAction('gratitude_written', null), 'Wrote a gratitude entry');
+  });
+});

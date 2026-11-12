@@ -1,0 +1,136 @@
+# Aura Admin
+
+A standalone, **read-only** Next.js dashboard over Aura's Supabase Postgres. It shows:
+
+- who the users are;
+- when each one was last active, and what they last did;
+- how many people were active in the last hour, 24 hours, 7 days and 30 days;
+- a live activity feed.
+
+It is fully independent of the mobile app and the backend:
+
+- **Separate app:** it imports nothing from `apps/mobile` or `apps/backend`.
+- **No schema changes:** it adds no tables, migrations or endpoints.
+- **Read-only:** it never writes to the database.
+
+| Page                     | What it shows                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview** `/`         | <ul><li>Active users for the last 1 hour, 24 hours, 7 days and 30 days (with DAU/WAU and DAU/MAU)</li><li>Totals, sign-ups, onboarding completion and plans</li><li>Active-by-hour chart (24 h) and daily-active chart (30 days, with sign-ups)</li><li>The people active in the last 24 hours, what people did, generation pipeline health, latest activity</li></ul> |
+| **Users** `/users`       | <ul><li>Every account with last active, last action, plan, onboarding status, sign-up date and sign-in method</li><li>Search by name, email or user id</li><li>Filters: active in 24 h, 7 d or 30 d, inactive 30+ days, plan, onboarding</li><li>Sort options and pagination</li><li>Filters live in the URL, so a view can be bookmarked or shared</li></ul>          |
+| **User** `/users/:id`    | <ul><li>Full activity timeline grouped by day</li><li>Active days in the last 30, usage counts</li><li>Subscription mirror, profile facts, notification settings</li><li>Signed-in devices and recent generation jobs</li></ul>                                                                                                                                        |
+| **Activity** `/activity` | <ul><li>Every event in the last hour, 24 hours, 7 days or 30 days</li><li>Filter by action, with an option to include system events</li><li>Auto-refreshes</li></ul>                                                                                                                                                                                                   |
+
+## Run it
+
+```bash
+cp apps/admin/.env.example apps/admin/.env.local   # fill it in (see below)
+pnpm --filter @aura/admin dev                      # http://localhost:3100
+```
+
+Production:
+
+```bash
+pnpm --filter @aura/admin build
+pnpm --filter @aura/admin start                    # port 3100
+```
+
+### Environment
+
+| Variable               | Required |                                                                                                                                                                                                                                         |
+| ---------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`         | yes      | <ul><li>The Postgres connection string: the same one the backend uses for migrations (Supabase → Connect → Session pooler, port 5432).</li><li>For extra safety, use a dedicated read-only role (see "Read-only role" below).</li></ul> |
+| `ADMIN_PASSWORD`       | yes      | <ul><li>The shared admin password, at least 12 characters.</li><li>Changing it signs every session out.</li></ul>                                                                                                                       |
+| `ADMIN_SESSION_SECRET` | yes      | <ul><li>A random string of at least 32 characters. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.</li><li>Rotating it signs everyone out.</li></ul>                                |
+| `ADMIN_TIMEZONE`       | no       | The IANA zone for day and hour buckets and timestamps, for example `Asia/Kolkata`. Default `UTC`.                                                                                                                                       |
+| `ADMIN_SESSION_HOURS`  | no       | How long a sign-in lasts, 1–168 hours. Default 12.                                                                                                                                                                                      |
+| `DATABASE_SSL_CA`      | no       | Path to the Supabase CA certificate. With it, the server certificate is verified. Without it, TLS is still encrypted but unverified, which is the backend's behaviour too.                                                              |
+
+The app builds without any of these set, so `pnpm build` across the monorepo keeps working. Missing or invalid variables are reported on the page by name only.
+
+## How "active" is defined
+
+Nothing in Aura writes an activity log. `profiles.last_active_at` is only ever its insert default; nothing updates it after sign-up. So activity is **derived** from timestamps the app already writes.
+
+The full list lives in [`src/lib/activity.ts`](src/lib/activity.ts). An event counts as **activity** when _she_ did it:
+
+- **Opened the app:** taken from the session refresh (`auth.sessions.refreshed_at` / `updated_at`, or the newest `auth.refresh_tokens` row on older GoTrue). The app refreshes the session about hourly while open, and on the first open after the token has expired.
+- **Account:** signed up, signed in.
+- **Onboarding:** answered questions, finished.
+- **Profile:** edited the profile, edited a memory, added a person or a never-include word.
+- **Generation:** requested the letter, a manifest, a refine or a guided affirmation.
+- **Listening:** played, finished, kept or favorited a moment.
+- **Affirmations:** revealed or saved one.
+- **Gratitude:** wrote an entry.
+- **Notifications:** opened one, turned on push.
+- **App-side subscription events:** a purchase, or the app's subscription sync.
+
+These are **system events**. They appear in timelines, dimmed, but never count as activity:
+
+- pushes sent;
+- store-side billing events: `RENEWAL`, `CANCELLATION`, `EXPIRATION`, `BILLING_ISSUE` and similar. These happen on the store's schedule, not because she opened the app.
+
+These are **not activity at all**:
+
+- **Cron work:** the pregenerated daily moment, the daily affirmation, milestone and winback letters.
+- **Daily jobs:** `daily` and `affirmation_daily` jobs share one idempotency-key format between the cron and the app's on-open fallback, so they can't be attributed to her.
+
+"Last active" is the newest activity event. "Active in 24 h" means at least one activity event in the last 24 hours.
+
+Notes:
+
+- **No listening data yet:** the app never writes `moments.played_at` or `completed_at`, so "Played / Finished a moment" never appears. Those events will show up automatically once the app starts writing those columns.
+- **Plan status** follows the backend's own premium rule (`subscriptions.service.ts`): premium with no expiry, or an expiry still in the future. "Lapsed" means the user had premium at some point.
+
+## Privacy
+
+The dashboard shows **what kind of thing** someone did, never what they wrote:
+
+- **Not shown:** gratitude text, letters or moment bodies, desires, memories, or people's names.
+- **Page titles:** user page titles carry only a short id, never a name.
+- **Indexing:** every response is `noindex`.
+
+## Security
+
+- **Read-only by construction.** Every page runs its queries inside one `BEGIN … READ ONLY` transaction (repeatable read, so all numbers on a page come from one snapshot), with a 20-second statement timeout. Postgres itself rejects any write, whatever role the connection string carries.
+- **All values are bind parameters.** The only things interpolated into SQL are fixed fragments from `activity.ts`, `plan.ts` and `queries.ts`. Search escapes `LIKE` wildcards.
+- **Sign-in:**
+  - The session is an HMAC-SHA256 signed, `HttpOnly`, `SameSite=Strict` cookie, `Secure` in production.
+  - It is checked in `src/proxy.ts`, and again in every page and Server Function.
+  - Password comparison is constant-time.
+  - Failed sign-ins are rate-limited: 10 per IP and 200 overall per 15 minutes, with a delay on each failure.
+  - Post-login redirects only go to same-site paths.
+- **Headers:** CSP restricted to this origin, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, no `X-Powered-By`.
+- **Connection pool:** small (4 connections), so the dashboard never starves the backend of pooler slots.
+
+### Read-only role (recommended for production)
+
+Read-only transactions already block writes. A dedicated role adds a second, independent guard: the credentials can't write even outside this app. Run this once in the Supabase SQL editor, then put the role in `DATABASE_URL`:
+
+```sql
+create role aura_admin_ro login password '<strong password>';
+grant usage on schema public, auth to aura_admin_ro;
+grant select on all tables in schema public to aura_admin_ro;
+grant select on auth.users, auth.sessions, auth.refresh_tokens to aura_admin_ro;
+alter role aura_admin_ro set default_transaction_read_only = on;
+```
+
+For the Supabase session pooler, the user is `aura_admin_ro.<project-ref>`.
+
+## Deploying
+
+The app is an ordinary Next.js server: `pnpm --filter @aura/admin build`, then `start`.
+
+- **Where:** a host behind its own access control is ideal, for example Vercel with deployment protection, or a private network. The admin password is the only lock otherwise.
+- **Hostinger:** the deploy build (`scripts/hostinger-build.mjs`) bundles only the backend, so this app never affects it.
+
+## Development
+
+```bash
+pnpm --filter @aura/admin lint
+pnpm --filter @aura/admin typecheck
+pnpm --filter @aura/admin test     # node --test over src/**/*.test.ts
+```
+
+- **No extra dependencies:** no Tailwind and no chart library. Styling is one stylesheet (`src/app/globals.css`) in the app's own "Ember & Bone" palette.
+- **Why:** this keeps the shared `pnpm-lock.yaml` impact small. Adding the app changes no package version in any other workspace.
+- **Tests:** the pure modules (`activity`, `session`, `params`, `plan`, `format`, `rate-limit`, `env`) run under Node's built-in test runner. That is why they import each other with explicit `.ts` extensions.
