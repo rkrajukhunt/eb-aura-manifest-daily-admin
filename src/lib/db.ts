@@ -7,12 +7,18 @@ import pg from 'pg';
 import { ConfigError, dbConfig, type DbConfig } from './env';
 
 /**
- * The dashboard's only door into Aura's database — and it is READ ONLY.
+ * The dashboard's only door into Aura's database — READ ONLY, with exactly
+ * one exception.
  *
- * Every query runs inside `BEGIN READ ONLY`, so Postgres itself refuses any
- * INSERT, UPDATE, DELETE or DDL that could ever slip in here, whatever role the
- * connection string carries. A statement timeout keeps a slow page from
- * holding a pooler slot the backend needs.
+ * Every page query runs inside `BEGIN READ ONLY` (`readOnly` below), so
+ * Postgres itself refuses any INSERT, UPDATE, DELETE or DDL that could ever
+ * slip in there, whatever role the connection string carries. A statement
+ * timeout keeps a slow page from holding a pooler slot the backend needs.
+ *
+ * The exception is `updateAppConfig`: one fixed UPDATE of the four editable
+ * `app_config` columns, so app versions can be managed from here. It is a
+ * function, not a general "write" helper, on purpose — nothing else in the
+ * dashboard can reach a writable transaction.
  *
  * The pool is cached on globalThis so dev-mode hot reloads reuse it instead of
  * leaking a pool (and its connections) per edit.
@@ -134,6 +140,57 @@ export async function readOnly<T>(
     const result = await work(query, { timeZone: config.ADMIN_TIMEZONE });
     await client.query('commit');
     return result;
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export interface AppConfigUpdate {
+  platform: 'ios' | 'android';
+  minVersion: string;
+  latestVersion: string;
+  storeUrl: string;
+  message: string | null;
+  /** `updated_at::text` from when the form was loaded (see AppConfigRow.revision). */
+  revision: string;
+}
+
+/**
+ * The dashboard's ONLY write: one `app_config` row's four editable columns.
+ *
+ * Applies only if the row still carries `revision` — if someone saved in the
+ * meantime, nothing changes and the result is `stale`. The table's own
+ * constraints (dotted versions, min ≤ latest, https store link) still guard
+ * the values; `updated_at` is set by its trigger.
+ *
+ * `BEGIN READ WRITE` is explicit because a dedicated read-only role (README)
+ * defaults to read-only transactions; that role needs the column grants the
+ * app_config migration gives it.
+ */
+export async function updateAppConfig(input: AppConfigUpdate): Promise<'saved' | 'stale'> {
+  const { pool } = getPool();
+  const client = await pool.connect();
+  try {
+    await client.query('begin transaction read write');
+    await client.query(`set local statement_timeout = '10s'`);
+    const result = await client.query(
+      `update public.app_config
+          set min_version = $2, latest_version = $3, store_url = $4, message = $5
+        where platform = $1 and updated_at = $6::timestamptz`,
+      [
+        input.platform,
+        input.minVersion,
+        input.latestVersion,
+        input.storeUrl,
+        input.message,
+        input.revision,
+      ],
+    );
+    await client.query('commit');
+    return result.rowCount === 1 ? 'saved' : 'stale';
   } catch (error) {
     await client.query('rollback').catch(() => undefined);
     throw error;

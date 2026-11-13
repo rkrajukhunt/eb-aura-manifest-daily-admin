@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { activityUnionSql } from './activity';
+import type { AppConfigRow, Platform } from './app-config';
 import { readOnly } from './db';
 import {
   isUuid,
@@ -13,7 +14,8 @@ import {
 import { PLAN_SQL, type PlanStatus } from './plan';
 
 /**
- * Every query the dashboard runs. All read-only (see db.ts); every value
+ * Every query the dashboard reads with. All read-only (see db.ts — the one
+ * write, to app_config, lives there too); every value
  * travels as a bind parameter — the only things interpolated into SQL are
  * fixed fragments from this file and activity.ts.
  */
@@ -668,6 +670,58 @@ export async function getUser(id: string): Promise<UserDetail | null> {
       jobs,
       prefs: prefs ?? null,
       timeline,
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// App versions (force update)
+// ---------------------------------------------------------------------------
+
+/**
+ * Both `app_config` rows, iOS first. Null when the table does not exist yet
+ * (the migration has not reached this database), so the page can say so
+ * instead of failing.
+ */
+export interface AppConfigs {
+  rows: AppConfigRow[];
+  timeZone: string;
+  generatedAt: string;
+}
+
+export async function getAppConfigs(): Promise<AppConfigs | null> {
+  return readOnly(async (query, { timeZone }) => {
+    const [exists] = await query<{ ok: boolean }>(
+      `select to_regclass('public.app_config') is not null as ok`,
+    );
+    if (!exists?.ok) return null;
+
+    const rows = await query<{
+      platform: Platform;
+      min_version: string;
+      latest_version: string;
+      store_url: string;
+      message: string | null;
+      updated_at: string;
+      revision: string;
+    }>(
+      `select platform, min_version, latest_version, store_url, message, updated_at,
+              updated_at::text as revision
+         from public.app_config
+        order by case platform when 'ios' then 0 else 1 end`,
+    );
+    return {
+      rows: rows.map((row) => ({
+        platform: row.platform,
+        minVersion: row.min_version,
+        latestVersion: row.latest_version,
+        storeUrl: row.store_url,
+        message: row.message,
+        updatedAt: row.updated_at,
+        revision: row.revision,
+      })),
+      timeZone,
+      generatedAt: new Date().toISOString(),
     };
   });
 }

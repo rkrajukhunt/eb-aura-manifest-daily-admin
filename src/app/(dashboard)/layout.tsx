@@ -13,6 +13,7 @@ const LINKS = [
   { href: '/', label: 'Overview', icon: '◎' },
   { href: '/users', label: 'Users', icon: '☰' },
   { href: '/activity', label: 'Activity', icon: '↯' },
+  { href: '/app-config', label: 'App versions', icon: '⇪' },
 ];
 
 /** Host only — never the user or password — so it is clear which database this is. */
@@ -42,7 +43,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
         </nav>
         <div className="sidebar-foot">
           <p className="sidebar-note">
-            <span className="dot dot-live" aria-hidden /> Read-only
+            <span className="dot dot-live" aria-hidden /> Read-only · app versions editable
             {db.ok && (
               <>
                 {' · '}

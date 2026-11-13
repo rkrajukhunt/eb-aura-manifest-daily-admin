@@ -1380,6 +1380,67 @@ a.user-cell:hover .user-name {
   font-weight: 500;
 }
 
+/* ---- App versions (app_config) form ---- */
+.form-success {
+  color: var(--success);
+  font-size: 13px;
+  font-weight: 500;
+}
+.config-explainer {
+  max-width: none;
+  margin-bottom: 20px;
+  color: var(--ink-body);
+}
+.config-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.config-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.config-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.config-confirm {
+  max-width: none;
+  padding: 12px 14px;
+}
+.field-hint {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+.field-error {
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 500;
+}
+.input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.textarea {
+  height: auto;
+  min-height: 72px;
+  padding: 8px 11px;
+  resize: vertical;
+}
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.check input {
+  margin-top: 2px;
+  accent-color: var(--ember);
+}
+
 .loading {
   display: flex;
   flex-direction: column;

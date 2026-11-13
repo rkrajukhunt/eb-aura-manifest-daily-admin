@@ -1,24 +1,26 @@
 # Aura Admin
 
-A standalone, **read-only** Next.js dashboard over Aura's Supabase Postgres. It shows:
+A standalone Next.js dashboard over Aura's Supabase Postgres. It is **read-only, with one exception**: the app versions behind the force-update gate. It shows:
 
 - who the users are;
 - when each one was last active, and what they last did;
 - how many people were active in the last hour, 24 hours, 7 days and 30 days;
-- a live activity feed.
+- a live activity feed;
+- the app versions per store, which you can edit (see "App versions" below).
 
 It is fully independent of the mobile app and the backend:
 
 - **Separate app:** it imports nothing from `apps/mobile` or `apps/backend`.
-- **No schema changes:** it adds no tables, migrations or endpoints.
-- **Read-only:** it never writes to the database.
+- **No schema changes of its own:** it adds no tables, migrations or endpoints. The `app_config` table it edits belongs to the main migrations.
+- **Read-only, except app versions:** the only write is one fixed `UPDATE` of `app_config` (see Security).
 
-| Page                     | What it shows                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Overview** `/`         | <ul><li>Active users for the last 1 hour, 24 hours, 7 days and 30 days (with DAU/WAU and DAU/MAU)</li><li>Totals, sign-ups, onboarding completion and plans</li><li>Active-by-hour chart (24 h) and daily-active chart (30 days, with sign-ups)</li><li>The people active in the last 24 hours, what people did, generation pipeline health, latest activity</li></ul> |
-| **Users** `/users`       | <ul><li>Every account with last active, last action, plan, onboarding status, sign-up date and sign-in method</li><li>Search by name, email or user id</li><li>Filters: active in 24 h, 7 d or 30 d, inactive 30+ days, plan, onboarding</li><li>Sort options and pagination</li><li>Filters live in the URL, so a view can be bookmarked or shared</li></ul>          |
-| **User** `/users/:id`    | <ul><li>Full activity timeline grouped by day</li><li>Active days in the last 30, usage counts</li><li>Subscription mirror, profile facts, notification settings</li><li>Signed-in devices and recent generation jobs</li></ul>                                                                                                                                        |
-| **Activity** `/activity` | <ul><li>Every event in the last hour, 24 hours, 7 days or 30 days</li><li>Filter by action, with an option to include system events</li><li>Auto-refreshes</li></ul>                                                                                                                                                                                                   |
+| Page                           | What it shows                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview** `/`               | <ul><li>Active users for the last 1 hour, 24 hours, 7 days and 30 days (with DAU/WAU and DAU/MAU)</li><li>Totals, sign-ups, onboarding completion and plans</li><li>Active-by-hour chart (24 h) and daily-active chart (30 days, with sign-ups)</li><li>The people active in the last 24 hours, what people did, generation pipeline health, latest activity</li></ul> |
+| **Users** `/users`             | <ul><li>Every account with last active, last action, plan, onboarding status, sign-up date and sign-in method</li><li>Search by name, email or user id</li><li>Filters: active in 24 h, 7 d or 30 d, inactive 30+ days, plan, onboarding</li><li>Sort options and pagination</li><li>Filters live in the URL, so a view can be bookmarked or shared</li></ul>          |
+| **User** `/users/:id`          | <ul><li>Full activity timeline grouped by day</li><li>Active days in the last 30, usage counts</li><li>Subscription mirror, profile facts, notification settings</li><li>Signed-in devices and recent generation jobs</li></ul>                                                                                                                                        |
+| **App versions** `/app-config` | <ul><li>Per store (iOS, Android): the minimum version (below it the app is blocked until updated) and the latest version (below it the app suggests an update)</li><li>The store link and an optional message shown on the update screen</li><li>Raising the minimum needs an explicit confirmation</li><li>Apps pick changes up within about a minute</li></ul>       |
+| **Activity** `/activity`       | <ul><li>Every event in the last hour, 24 hours, 7 days or 30 days</li><li>Filter by action, with an option to include system events</li><li>Auto-refreshes</li></ul>                                                                                                                                                                                                   |
 
 ## Run it
 
@@ -92,6 +94,7 @@ The dashboard shows **what kind of thing** someone did, never what they wrote:
 ## Security
 
 - **Read-only by construction.** Every page runs its queries inside one `BEGIN … READ ONLY` transaction (repeatable read, so all numbers on a page come from one snapshot), with a 20-second statement timeout. Postgres itself rejects any write, whatever role the connection string carries.
+- **One write: app versions.** `updateAppConfig` in `src/lib/db.ts` is the only code that opens a writable transaction. It runs one fixed `UPDATE` of `app_config`'s four editable columns (`min_version`, `latest_version`, `store_url`, `message`) for one platform. It is called only from the `saveAppConfig` Server Function, which checks the session first and validates the values (`src/lib/app-config.ts`). The table's own constraints check them again. A save only applies if the row hasn't changed since the page loaded, so two people editing at once can't silently overwrite each other. Each save is logged on the server as `[admin/app-config] …` (the shared password has no per-person identity).
 - **All values are bind parameters.** The only things interpolated into SQL are fixed fragments from `activity.ts`, `plan.ts` and `queries.ts`. Search escapes `LIKE` wildcards.
 - **Sign-in:**
   - The session is an HMAC-SHA256 signed, `HttpOnly`, `SameSite=Strict` cookie, `Secure` in production.
@@ -116,6 +119,17 @@ alter role aura_admin_ro set default_transaction_read_only = on;
 
 For the Supabase session pooler, the user is `aura_admin_ro.<project-ref>`.
 
+**App versions with this role.** The `app_config` migration gives `aura_admin_ro` (if it exists when the migration runs) `select` on the table, `update` on only its four editable columns, and the row-level-security policies it needs. If you create the role after that migration has run, run this too:
+
+```sql
+grant select on public.app_config to aura_admin_ro;
+grant update (min_version, latest_version, store_url, message) on public.app_config to aura_admin_ro;
+create policy app_config_admin_select on public.app_config for select to aura_admin_ro using (true);
+create policy app_config_admin_update on public.app_config for update to aura_admin_ro using (true) with check (true);
+```
+
+The save opens its transaction with `BEGIN READ WRITE`, which overrides the role's read-only default for that one statement. Every other page stays read-only.
+
 ## Deploying
 
 The app is an ordinary Next.js server: `pnpm --filter @aura/admin build`, then `start`.
@@ -133,4 +147,4 @@ pnpm --filter @aura/admin test     # node --test over src/**/*.test.ts
 
 - **No extra dependencies:** no Tailwind and no chart library. Styling is one stylesheet (`src/app/globals.css`) in the app's own "Ember & Bone" palette.
 - **Why:** this keeps the shared `pnpm-lock.yaml` impact small. Adding the app changes no package version in any other workspace.
-- **Tests:** the pure modules (`activity`, `session`, `params`, `plan`, `format`, `rate-limit`, `env`) run under Node's built-in test runner. That is why they import each other with explicit `.ts` extensions.
+- **Tests:** the pure modules (`activity`, `app-config`, `session`, `params`, `plan`, `format`, `rate-limit`, `env`) run under Node's built-in test runner. That is why they import each other with explicit `.ts` extensions.
