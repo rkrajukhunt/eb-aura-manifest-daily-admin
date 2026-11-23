@@ -757,6 +757,42 @@ code {
   font-size: 13px;
 }
 
+/* Support messages: a stacked row — who/when, the message, then badges. */
+.list-row.support-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 14px 18px;
+}
+
+.support-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.support-meta {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.support-message {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+a.badge {
+  text-decoration: none;
+}
+
+a.badge:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 640px) {
   .list-row {
     flex-direction: column;

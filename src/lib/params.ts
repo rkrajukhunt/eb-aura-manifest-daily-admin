@@ -105,6 +105,21 @@ export function parseFeedParams(raw: RawSearchParams): FeedParams {
   };
 }
 
+// --- Support messages ----------------------------------------------------------
+
+export interface SupportParams {
+  /** Free-text search over the message, the reply email and the account email. */
+  q: string;
+  page: number;
+}
+
+export function parseSupportParams(raw: RawSearchParams): SupportParams {
+  return {
+    q: (first(raw.q) ?? '').trim().slice(0, 200),
+    page: pageNumber(first(raw.page)),
+  };
+}
+
 /**
  * Escapes LIKE metacharacters so a search for "50%" or "a_b" matches those
  * characters literally. Used with `ilike $n escape '\'`.

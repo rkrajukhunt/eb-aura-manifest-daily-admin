@@ -13,6 +13,7 @@ const LINKS = [
   { href: '/', label: 'Overview', icon: '◎' },
   { href: '/users', label: 'Users', icon: '☰' },
   { href: '/activity', label: 'Activity', icon: '↯' },
+  { href: '/support', label: 'Support', icon: '✉' },
   { href: '/app-config', label: 'App versions', icon: '⇪' },
 ];
 

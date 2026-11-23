@@ -9,6 +9,7 @@ import {
   PAGE_SIZE,
   WINDOW_HOURS,
   type FeedParams,
+  type SupportParams,
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
@@ -722,6 +723,90 @@ export async function getAppConfigs(): Promise<AppConfigs | null> {
       })),
       timeZone,
       generatedAt: new Date().toISOString(),
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Support messages
+// ---------------------------------------------------------------------------
+
+export interface SupportMessageRow {
+  id: string;
+  user_id: string;
+  message: string;
+  reply_email: string | null;
+  platform: string | null;
+  app_version: string | null;
+  created_at: string;
+  /** The account behind the message; null when it is anonymous. */
+  account_email: string | null;
+  name: string | null;
+  is_anonymous: boolean;
+}
+
+export interface SupportMessages {
+  timeZone: string;
+  generatedAt: string;
+  rows: SupportMessageRow[];
+  total: number;
+  /** Messages in the last 7 days, regardless of the search. */
+  lastWeek: number;
+  pageSize: number;
+}
+
+/**
+ * Support & Connect messages, newest first. Null when the table does not exist
+ * yet (the migration has not reached this database), so the page can say so.
+ */
+export async function getSupportMessages(params: SupportParams): Promise<SupportMessages | null> {
+  const values: unknown[] = [];
+  const bind = (value: unknown) => {
+    values.push(value);
+    return `$${values.length}`;
+  };
+
+  let where = '';
+  if (params.q) {
+    const pattern = bind(likePattern(params.q));
+    where = `where (m.message ilike ${pattern} escape '\\'
+               or m.reply_email ilike ${pattern} escape '\\'
+               or u.email ilike ${pattern} escape '\\')`;
+  }
+  const limit = bind(PAGE_SIZE);
+  const offset = bind((params.page - 1) * PAGE_SIZE);
+
+  return readOnly(async (query, { timeZone }) => {
+    const [exists] = await query<{ ok: boolean }>(
+      `select to_regclass('public.support_messages') is not null as ok`,
+    );
+    if (!exists?.ok) return null;
+
+    const rows = await query<SupportMessageRow & { total: number }>(
+      `select m.id, m.user_id, m.message, m.reply_email, m.platform, m.app_version, m.created_at,
+              u.email::text as account_email, p.name,
+              coalesce(u.is_anonymous, false) as is_anonymous,
+              count(*) over ()::int as total
+         from public.support_messages m
+         left join auth.users u on u.id = m.user_id
+         left join public.profiles p on p.user_id = m.user_id
+         ${where}
+        order by m.created_at desc
+        limit ${limit} offset ${offset}`,
+      values,
+    );
+    const [week] = await query<{ n: number }>(
+      `select count(*)::int as n from public.support_messages
+        where created_at >= now() - interval '7 days'`,
+    );
+
+    return {
+      timeZone,
+      generatedAt: new Date().toISOString(),
+      rows: rows.map(({ total: _total, ...row }) => row),
+      total: rows[0]?.total ?? 0,
+      lastWeek: week?.n ?? 0,
+      pageSize: PAGE_SIZE,
     };
   });
 }
