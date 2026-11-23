@@ -8,6 +8,7 @@ import { requireAdmin } from '@/lib/auth';
 import { formatNumber } from '@/lib/format';
 import { parseSupportParams, withParams, type RawSearchParams } from '@/lib/params';
 import { getSupportMessages } from '@/lib/queries';
+import { isAppleRelay, replyTarget } from '@/lib/support';
 
 export const metadata: Metadata = { title: 'Support' };
 
@@ -90,39 +91,60 @@ export default async function SupportPage({
           </EmptyState>
         ) : (
           <ul className="list">
-            {data.rows.map((row) => (
-              <li key={row.id} className="list-row support-row">
-                <div className="support-head">
-                  <UserCell
-                    id={row.user_id}
-                    name={row.name}
-                    email={row.account_email}
-                    anonymous={row.is_anonymous}
-                  />
-                  <span className="support-meta muted">
-                    <Time iso={row.created_at} timeZone={data.timeZone} now={now} />
-                  </span>
-                </div>
-                <p className="support-message">{row.message}</p>
-                <div className="badges">
-                  {row.reply_email ? (
-                    <a
-                      className="badge badge-ember"
-                      href={`mailto:${row.reply_email}?subject=${encodeURIComponent(
-                        'Re: your message to Aura',
-                      )}`}
-                      title="Reply by email"
-                    >
-                      Reply to {row.reply_email}
-                    </a>
-                  ) : (
-                    <Badge title="They left no email to reply to">No reply email</Badge>
-                  )}
-                  {row.platform && <Badge>{PLATFORM_LABELS[row.platform] ?? row.platform}</Badge>}
-                  {row.app_version && <Badge>v{row.app_version}</Badge>}
-                </div>
-              </li>
-            ))}
+            {data.rows.map((row) => {
+              const reply = replyTarget(row);
+              return (
+                <li key={row.id} className="list-row support-row">
+                  <div className="support-head">
+                    <UserCell
+                      id={row.user_id}
+                      name={row.name}
+                      email={row.account_email}
+                      anonymous={row.is_anonymous}
+                    />
+                    <span className="support-meta muted">
+                      <Time iso={row.created_at} timeZone={data.timeZone} now={now} />
+                    </span>
+                  </div>
+                  <p className="support-message">{row.message}</p>
+                  <div className="badges">
+                    {reply ? (
+                      <a
+                        className="badge badge-ember"
+                        href={`mailto:${reply.email}?subject=${encodeURIComponent(
+                          'Re: your message to Aura',
+                        )}`}
+                        title="Reply by email"
+                      >
+                        Reply to {reply.email}
+                      </a>
+                    ) : (
+                      <Badge title="Anonymous account, and they typed no email">
+                        No reply email
+                      </Badge>
+                    )}
+                    {reply?.source === 'typed' && (
+                      <Badge title="They typed this email in the form">Typed in form</Badge>
+                    )}
+                    {reply?.source === 'account' && (
+                      <Badge title="They left the email field blank, so this is the email they signed in with">
+                        Sign-in email
+                      </Badge>
+                    )}
+                    {isAppleRelay(reply?.email) && (
+                      <Badge
+                        tone="olive"
+                        title="Apple “Hide My Email” address. Apple delivers your reply only if the address you send from is registered in the Apple Developer account under Sign in with Apple for Email Communication."
+                      >
+                        Hidden Apple email
+                      </Badge>
+                    )}
+                    {row.platform && <Badge>{PLATFORM_LABELS[row.platform] ?? row.platform}</Badge>}
+                    {row.app_version && <Badge>v{row.app_version}</Badge>}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
 
