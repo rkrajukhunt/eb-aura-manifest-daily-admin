@@ -1566,3 +1566,154 @@ a.user-cell:hover .user-name {
 .login-form .button {
   height: 42px;
 }
+
+/* ------------------------------------------------------ user tabs + data */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line-strong);
+  overflow-x: auto;
+}
+
+.tab {
+  padding: 8px 14px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-muted);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.tab:hover {
+  color: var(--ink);
+}
+
+.tab-active {
+  border-bottom-color: var(--ember);
+  color: var(--ink);
+}
+
+.tag-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag {
+  padding: 2px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--bone);
+  color: var(--ink-body);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.tag-danger {
+  border-color: transparent;
+  background: var(--danger-wash);
+  color: var(--danger);
+}
+
+.answers-table td {
+  vertical-align: top;
+}
+
+.answers-question {
+  min-width: 220px;
+  max-width: 340px;
+  color: var(--ink-body);
+}
+
+.answer-text {
+  color: var(--ink);
+  font-weight: 500;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answer-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.answer-group {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.answer-history {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.answer-history summary,
+.moment summary {
+  cursor: pointer;
+  color: var(--ink-muted);
+}
+
+.answer-history ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quote-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.list-row-top {
+  align-items: flex-start;
+}
+
+.list-row-top > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.moment {
+  flex: 1;
+  min-width: 0;
+}
+
+.moment summary {
+  color: var(--ink);
+  list-style-position: outside;
+}
+
+.moment-body {
+  margin: 10px 0 4px;
+  max-width: 72ch;
+  color: var(--ink-body);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 640px) {
+  .list-row-top {
+    flex-direction: column;
+  }
+
+  .list-row-top .list-meta {
+    align-items: flex-start;
+    text-align: left;
+  }
+
+  .answers-question {
+    min-width: 160px;
+  }
+}

@@ -27,6 +27,8 @@ import {
 import { isUuid } from '@/lib/params';
 import { getUser, type TimelineEvent } from '@/lib/queries';
 
+import { UserTabs } from './user-tabs';
+
 export async function generateMetadata({
   params,
 }: {
@@ -131,6 +133,8 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
           </span>
         }
       />
+
+      <UserTabs id={profile.id} active="overview" />
 
       <div className="stats">
         <StatCard

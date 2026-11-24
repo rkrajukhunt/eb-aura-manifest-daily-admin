@@ -810,3 +810,184 @@ export async function getSupportMessages(params: SupportParams): Promise<Support
     };
   });
 }
+
+// ---------------------------------------------------------------------------
+// User data (what she shared)
+// ---------------------------------------------------------------------------
+
+/** Lists are capped so one heavy account cannot stall the page. */
+export const USER_DATA_LIMITS = {
+  answers: 500,
+  memories: 200,
+  gratitude: 100,
+  moments: 60,
+  affirmations: 100,
+} as const;
+
+export interface UserData {
+  timeZone: string;
+  generatedAt: string;
+  header: {
+    id: string;
+    email: string | null;
+    name: string | null;
+    plan: PlanStatus;
+    onboarding_completed_at: string | null;
+  };
+  answers: { screen_id: string; answer: unknown; skipped: boolean; created_at: string }[];
+  profile: {
+    name: string | null;
+    pronoun: string | null;
+    feeling: string | null;
+    values: string[] | null;
+    struggle: string | null;
+    self_description: string | null;
+    dream_home: string | null;
+    dream_city: string | null;
+    free_text_note: string | null;
+    arrival_time: string | null;
+    timezone: string | null;
+  } | null;
+  people: {
+    id: string;
+    name: string;
+    descriptor: string | null;
+    active: boolean;
+    created_at: string;
+  }[];
+  memories: {
+    id: string;
+    content: string;
+    verbatim: string | null;
+    emotional_weight: number;
+    use_count: number;
+    excluded: boolean;
+    expires_at: string | null;
+    last_used_at: string | null;
+    created_at: string;
+  }[];
+  phrases: { phrase: string; use_count: number }[];
+  neverInclude: string[];
+  gratitude: {
+    id: string;
+    entry: string;
+    prompt_shown: string | null;
+    entry_date: string;
+    created_at: string;
+  }[];
+  moments: {
+    id: string;
+    type: string;
+    status: string;
+    title: string | null;
+    body: string | null;
+    desire_text: string | null;
+    duration_ms: number | null;
+    favorited_at: string | null;
+    created_at: string;
+  }[];
+  affirmations: {
+    id: string;
+    text: string;
+    kind: string;
+    goal_area: string | null;
+    why_line: string | null;
+    revealed_at: string | null;
+    saved_at: string | null;
+    created_at: string;
+  }[];
+}
+
+export async function getUserData(id: string): Promise<UserData | null> {
+  if (!isUuid(id)) return null;
+
+  return readOnly(async (query, { timeZone }) => {
+    const [header] = await query<UserData['header']>(
+      `select u.id, u.email, p.name, p.onboarding_completed_at, ${PLAN_SQL} as plan
+       from auth.users u
+       left join public.profiles p on p.user_id = u.id
+       left join public.subscription_state s on s.user_id = u.id
+       where u.id = $1::uuid`,
+      [id],
+    );
+    if (!header) return null;
+
+    const answers = await query<UserData['answers'][number]>(
+      `select screen_id, answer, skipped, created_at
+       from public.onboarding_answers where user_id = $1::uuid
+       order by created_at desc limit ${USER_DATA_LIMITS.answers}`,
+      [id],
+    );
+
+    const [profile] = await query<NonNullable<UserData['profile']>>(
+      `select name, pronoun, feeling, values, struggle, self_description, dream_home, dream_city,
+              free_text_note, arrival_time::text as arrival_time, timezone
+       from public.profiles where user_id = $1::uuid`,
+      [id],
+    );
+
+    const people = await query<UserData['people'][number]>(
+      `select id, name, descriptor, active, created_at
+       from public.people where user_id = $1::uuid order by active desc, created_at`,
+      [id],
+    );
+
+    const memories = await query<UserData['memories'][number]>(
+      `select id, content, verbatim, emotional_weight, use_count, excluded, expires_at,
+              last_used_at, created_at
+       from public.memory_items where user_id = $1::uuid and deleted_at is null
+       order by created_at desc limit ${USER_DATA_LIMITS.memories}`,
+      [id],
+    );
+
+    const phrases = await query<UserData['phrases'][number]>(
+      `select phrase, use_count from public.exact_phrases
+       where user_id = $1::uuid order by created_at`,
+      [id],
+    );
+
+    const never = await query<{ term: string }>(
+      `select term from public.never_include where user_id = $1::uuid order by created_at`,
+      [id],
+    );
+
+    const gratitude = await query<UserData['gratitude'][number]>(
+      `select id, entry, prompt_shown, entry_date::text as entry_date, created_at
+       from public.gratitude_entries where user_id = $1::uuid
+       order by entry_date desc, created_at desc limit ${USER_DATA_LIMITS.gratitude}`,
+      [id],
+    );
+
+    const moments = await query<UserData['moments'][number]>(
+      `select id, type::text as type, status::text as status, title, body, desire_text,
+              duration_ms, favorited_at, created_at
+       from public.moments where user_id = $1::uuid and status <> 'replaced'
+       order by created_at desc limit ${USER_DATA_LIMITS.moments}`,
+      [id],
+    );
+
+    const affirmations = await query<UserData['affirmations'][number]>(
+      `select id, text, kind::text as kind, goal_area, why_line, revealed_at, saved_at, created_at
+       from public.affirmations
+       where user_id = $1::uuid and (revealed_at is not null or saved_at is not null)
+       order by (saved_at is null), coalesce(saved_at, revealed_at) desc
+       limit ${USER_DATA_LIMITS.affirmations}`,
+      [id],
+    );
+
+    return {
+      timeZone,
+      generatedAt: new Date().toISOString(),
+      header,
+      answers,
+      profile: profile ?? null,
+      people,
+      memories,
+      phrases,
+      neverInclude: never.map((n) => n.term),
+      gratitude,
+      moments,
+      affirmations,
+    };
+  });
+}
