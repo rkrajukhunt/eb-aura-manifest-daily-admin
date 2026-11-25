@@ -49,7 +49,24 @@ const dbSchema = z.object({
   ),
 });
 
+/**
+ * The website's own Supabase project (eb-aura-manifest-daily-web), where its
+ * /support form saves `support_messages`. Optional: without it the Support
+ * page's Website tab explains how to connect it.
+ */
+const webDbSchema = z.object({
+  WEB_DATABASE_URL: z.preprocess(
+    blankAsUnset,
+    z
+      .string()
+      .regex(/^postgres(ql)?:\/\//, 'must be a postgres:// connection string')
+      .optional(),
+  ),
+  WEB_DATABASE_SSL_CA: z.preprocess(blankAsUnset, z.string().optional()),
+});
+
 export type AuthConfig = z.infer<typeof authSchema>;
+export type WebDbConfig = z.infer<typeof webDbSchema>;
 export type DbConfig = z.infer<typeof dbSchema>;
 
 export type ConfigResult<T> = { ok: true; value: T } | { ok: false; problems: string[] };
@@ -71,6 +88,14 @@ export function parseAuthConfig(env: Env): ConfigResult<AuthConfig> {
 
 export function parseDbConfig(env: Env): ConfigResult<DbConfig> {
   return parse(dbSchema, env);
+}
+
+export function parseWebDbConfig(env: Env): ConfigResult<WebDbConfig> {
+  return parse(webDbSchema, env);
+}
+
+export function webDbConfig(): ConfigResult<WebDbConfig> {
+  return parseWebDbConfig(process.env);
 }
 
 export function authConfig(): ConfigResult<AuthConfig> {

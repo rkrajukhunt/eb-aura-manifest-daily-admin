@@ -24,6 +24,23 @@ export function replyTarget(row: {
 }
 
 /**
+ * The website support form's topic ids (its `support_messages.category`
+ * check constraint) as readable labels. An id the website adds later still
+ * shows, just unprettified.
+ */
+const WEB_CATEGORY_LABELS: Record<string, string> = {
+  billing: 'Billing & subscriptions',
+  audio: 'Audio playback',
+  notifications: 'Notifications',
+  account: 'Account & data',
+  feedback: 'Feedback & ideas',
+};
+
+export function webCategoryLabel(category: string): string {
+  return WEB_CATEGORY_LABELS[category] ?? category;
+}
+
+/**
  * Apple's "Hide My Email" relay. Apple forwards mail sent there only from
  * senders registered in the Apple Developer account (Sign in with Apple for
  * Email Communication); from anyone else it is silently dropped.

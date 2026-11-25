@@ -107,14 +107,19 @@ export function parseFeedParams(raw: RawSearchParams): FeedParams {
 
 // --- Support messages ----------------------------------------------------------
 
+/** Which inbox: the app's Support & Connect form, or the website's /support form. */
+export type SupportSource = 'app' | 'web';
+
 export interface SupportParams {
-  /** Free-text search over the message, the reply email and the account email. */
+  source: SupportSource;
+  /** Free-text search over the message, the reply email and the account email (or name). */
   q: string;
   page: number;
 }
 
 export function parseSupportParams(raw: RawSearchParams): SupportParams {
   return {
+    source: first(raw.source) === 'web' ? 'web' : 'app',
     q: (first(raw.q) ?? '').trim().slice(0, 200),
     page: pageNumber(first(raw.page)),
   };

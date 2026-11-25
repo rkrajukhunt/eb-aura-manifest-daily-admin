@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { parseAuthConfig, parseDbConfig } from './env.ts';
+import { parseAuthConfig, parseDbConfig, parseWebDbConfig } from './env.ts';
 import { deviceFromUserAgent, formatPercent, initials, relativeTime } from './format.ts';
-import { isUuid, likePattern, parseFeedParams, parseUserListParams, withParams } from './params.ts';
+import {
+  isUuid,
+  likePattern,
+  parseFeedParams,
+  parseSupportParams,
+  parseUserListParams,
+  withParams,
+} from './params.ts';
 import { planStatus } from './plan.ts';
 import { createRateLimiter } from './rate-limit.ts';
 
@@ -73,6 +80,21 @@ describe('parseFeedParams', () => {
     assert.equal(parseFeedParams({ action: 'gratitude_written' }).action, 'gratitude_written');
     assert.equal(parseFeedParams({ action: 'nope' }).action, 'all');
     assert.equal(parseFeedParams({ system: '1' }).includeSystem, true);
+  });
+});
+
+describe('parseSupportParams', () => {
+  it('defaults to the app inbox and only accepts "web" as the other source', () => {
+    assert.equal(parseSupportParams({}).source, 'app');
+    assert.equal(parseSupportParams({ source: 'web' }).source, 'web');
+    assert.equal(parseSupportParams({ source: 'evil' }).source, 'app');
+    assert.equal(parseSupportParams({ source: ['web', 'app'] }).source, 'web');
+  });
+
+  it('trims and caps the search and keeps the page', () => {
+    const p = parseSupportParams({ source: 'web', q: `  ${'a'.repeat(300)} `, page: '3' });
+    assert.equal(p.q.length, 200);
+    assert.equal(p.page, 3);
   });
 });
 
@@ -154,6 +176,19 @@ describe('env parsing', () => {
       ADMIN_TIMEZONE: '',
     });
     assert.equal(db.ok && db.value.ADMIN_TIMEZONE, 'UTC');
+  });
+
+  it('treats the website database as optional, but validates it when set', () => {
+    const unset = parseWebDbConfig({ WEB_DATABASE_URL: '' });
+    assert.equal(unset.ok && unset.value.WEB_DATABASE_URL, undefined);
+    assert.equal(parseWebDbConfig({}).ok, true);
+    assert.equal(parseWebDbConfig({ WEB_DATABASE_URL: 'https://not-postgres' }).ok, false);
+    const bad = parseWebDbConfig({ WEB_DATABASE_URL: 'mysql://u:secretpw@h/db' });
+    if (!bad.ok) assert.ok(!bad.problems.join(' ').includes('secretpw'));
+    assert.equal(
+      parseWebDbConfig({ WEB_DATABASE_URL: 'postgresql://u:p@h:5432/postgres' }).ok,
+      true,
+    );
   });
 
   it('validates the database URL and time zone', () => {

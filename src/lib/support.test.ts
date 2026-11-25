@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { isAppleRelay, replyTarget } from './support.ts';
+import { isAppleRelay, replyTarget, webCategoryLabel } from './support.ts';
+
+describe('webCategoryLabel', () => {
+  it('names each website topic, and passes an unknown one through', () => {
+    assert.equal(webCategoryLabel('billing'), 'Billing & subscriptions');
+    assert.equal(webCategoryLabel('feedback'), 'Feedback & ideas');
+    assert.equal(webCategoryLabel('something-new'), 'something-new');
+  });
+});
 
 describe('replyTarget', () => {
   it('uses the email she typed in the form', () => {

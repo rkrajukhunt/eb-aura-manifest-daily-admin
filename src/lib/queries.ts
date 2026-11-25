@@ -2,7 +2,7 @@ import 'server-only';
 
 import { activityUnionSql } from './activity';
 import type { AppConfigRow, Platform } from './app-config';
-import { readOnly } from './db';
+import { readOnly, readOnlyWeb } from './db';
 import {
   isUuid,
   likePattern,
@@ -809,6 +809,86 @@ export async function getSupportMessages(params: SupportParams): Promise<Support
       pageSize: PAGE_SIZE,
     };
   });
+}
+
+/** A message from the website's /support form (its own Supabase project). */
+export interface WebSupportMessageRow {
+  id: string;
+  name: string | null;
+  email: string;
+  category: string;
+  message: string;
+  source: string | null;
+  country: string | null;
+  created_at: string;
+}
+
+export type WebSupportMessages =
+  | { status: 'unconfigured' }
+  | { status: 'missing-table' }
+  | {
+      status: 'ok';
+      timeZone: string;
+      generatedAt: string;
+      rows: WebSupportMessageRow[];
+      total: number;
+      lastWeek: number;
+      pageSize: number;
+    };
+
+/**
+ * The website support inbox, newest first, read over WEB_DATABASE_URL.
+ * `unconfigured` when that variable is unset; `missing-table` until the
+ * website's migration (create_support_messages) has been run there.
+ */
+export async function getWebSupportMessages(params: SupportParams): Promise<WebSupportMessages> {
+  const values: unknown[] = [];
+  const bind = (value: unknown) => {
+    values.push(value);
+    return `$${values.length}`;
+  };
+
+  let where = '';
+  if (params.q) {
+    const pattern = bind(likePattern(params.q));
+    where = `where (m.message ilike ${pattern} escape '\\'
+               or m.email ilike ${pattern} escape '\\'
+               or m.name ilike ${pattern} escape '\\')`;
+  }
+  const limit = bind(PAGE_SIZE);
+  const offset = bind((params.page - 1) * PAGE_SIZE);
+
+  const result = await readOnlyWeb(async (query, { timeZone }): Promise<WebSupportMessages> => {
+    const [exists] = await query<{ ok: boolean }>(
+      `select to_regclass('public.support_messages') is not null as ok`,
+    );
+    if (!exists?.ok) return { status: 'missing-table' };
+
+    const rows = await query<WebSupportMessageRow & { total: number }>(
+      `select m.id, m.name, m.email, m.category, m.message, m.source, m.country, m.created_at,
+              count(*) over ()::int as total
+         from public.support_messages m
+         ${where}
+        order by m.created_at desc
+        limit ${limit} offset ${offset}`,
+      values,
+    );
+    const [week] = await query<{ n: number }>(
+      `select count(*)::int as n from public.support_messages
+        where created_at >= now() - interval '7 days'`,
+    );
+
+    return {
+      status: 'ok',
+      timeZone,
+      generatedAt: new Date().toISOString(),
+      rows: rows.map(({ total: _total, ...row }) => row),
+      total: rows[0]?.total ?? 0,
+      lastWeek: week?.n ?? 0,
+      pageSize: PAGE_SIZE,
+    };
+  });
+  return result ?? { status: 'unconfigured' };
 }
 
 // ---------------------------------------------------------------------------

@@ -38,14 +38,16 @@ pnpm --filter @aura/admin start                    # port 3100
 
 ### Environment
 
-| Variable               | Required |                                                                                                                                                                                                                                         |
-| ---------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`         | yes      | <ul><li>The Postgres connection string: the same one the backend uses for migrations (Supabase → Connect → Session pooler, port 5432).</li><li>For extra safety, use a dedicated read-only role (see "Read-only role" below).</li></ul> |
-| `ADMIN_PASSWORD`       | yes      | <ul><li>The shared admin password, at least 12 characters.</li><li>Changing it signs every session out.</li></ul>                                                                                                                       |
-| `ADMIN_SESSION_SECRET` | yes      | <ul><li>A random string of at least 32 characters. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.</li><li>Rotating it signs everyone out.</li></ul>                                |
-| `ADMIN_TIMEZONE`       | no       | The IANA zone for day and hour buckets and timestamps, for example `Asia/Kolkata`. Default `UTC`.                                                                                                                                       |
-| `ADMIN_SESSION_HOURS`  | no       | How long a sign-in lasts, 1–168 hours. Default 12.                                                                                                                                                                                      |
-| `DATABASE_SSL_CA`      | no       | Path to the Supabase CA certificate. With it, the server certificate is verified. Without it, TLS is still encrypted but unverified, which is the backend's behaviour too.                                                              |
+| Variable               | Required |                                                                                                                                                                                                                                                   |
+| ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`         | yes      | <ul><li>The Postgres connection string: the same one the backend uses for migrations (Supabase → Connect → Session pooler, port 5432).</li><li>For extra safety, use a dedicated read-only role (see "Read-only role" below).</li></ul>           |
+| `ADMIN_PASSWORD`       | yes      | <ul><li>The shared admin password, at least 12 characters.</li><li>Changing it signs every session out.</li></ul>                                                                                                                                 |
+| `ADMIN_SESSION_SECRET` | yes      | <ul><li>A random string of at least 32 characters. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.</li><li>Rotating it signs everyone out.</li></ul>                                          |
+| `ADMIN_TIMEZONE`       | no       | The IANA zone for day and hour buckets and timestamps, for example `Asia/Kolkata`. Default `UTC`.                                                                                                                                                 |
+| `ADMIN_SESSION_HOURS`  | no       | How long a sign-in lasts, 1–168 hours. Default 12.                                                                                                                                                                                                |
+| `DATABASE_SSL_CA`      | no       | Path to the Supabase CA certificate. With it, the server certificate is verified. Without it, TLS is still encrypted but unverified, which is the backend's behaviour too.                                                                        |
+| `WEB_DATABASE_URL`     | no       | <ul><li>The **website's** Supabase project (eb-aura-manifest-daily-web), where its `/support` form saves `support_messages`. Powers **Support → Website**.</li><li>Same format as `DATABASE_URL`. Read-only; see "Website inbox" below.</li></ul> |
+| `WEB_DATABASE_SSL_CA`  | no       | CA certificate for the website project. Defaults to `DATABASE_SSL_CA`.                                                                                                                                                                            |
 
 The app builds without any of these set, so `pnpm build` across the monorepo keeps working. Missing or invalid variables are reported on the page by name only.
 
@@ -129,6 +131,31 @@ create policy app_config_admin_update on public.app_config for update to aura_ad
 ```
 
 The save opens its transaction with `BEGIN READ WRITE`, which overrides the role's read-only default for that one statement. Every other page stays read-only.
+
+### Website inbox (Support → Website)
+
+The website keeps its own Supabase project. Its `/support` form writes to
+`public.support_messages` there (website repo:
+`supabase/migrations/20261125000000_create_support_messages.sql`), and the
+admin reads it over `WEB_DATABASE_URL`, in the same read-only transactions as
+every other page. Without the variable, the tab explains how to connect it;
+without the table, it says to run that migration.
+
+The table has row-level security (the website's public key may only insert),
+so a dedicated read-only role needs a select policy too. Run this once in the
+**website** project's SQL editor, then put the role in `WEB_DATABASE_URL`
+(pooler user `aura_admin_ro.<website-project-ref>`):
+
+```sql
+create role aura_admin_ro login password '<strong password>';
+grant usage on schema public to aura_admin_ro;
+grant select on public.support_messages to aura_admin_ro;
+create policy support_messages_admin_select on public.support_messages
+  for select to aura_admin_ro using (true);
+alter role aura_admin_ro set default_transaction_read_only = on;
+```
+
+The project's own `postgres` user also works (it bypasses row-level security), but the role above can only read that one table.
 
 ## Deploying
 

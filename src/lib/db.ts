@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import pg from 'pg';
 
-import { ConfigError, dbConfig, type DbConfig } from './env';
+import { ConfigError, dbConfig, webDbConfig, type DbConfig } from './env';
 
 /**
  * The dashboard's only door into Aura's database — READ ONLY, with exactly
@@ -29,6 +29,7 @@ const OID = { timestamptz: 1184, timestamp: 1114, date: 1082, int8: 20 } as cons
 
 declare global {
   var __auraAdminPool: { pool: pg.Pool; key: string } | undefined;
+  var __auraAdminWebPool: { pool: pg.Pool; key: string } | undefined;
 }
 
 /** Timestamps cross into React as ISO strings: serialisable and unambiguous. */
@@ -73,8 +74,11 @@ function withoutSslParams(connectionString: string): string {
 }
 
 function sslOptions(config: DbConfig): pg.PoolConfig['ssl'] {
-  if (isLocal(config.DATABASE_URL)) return false;
-  const caPath = config.DATABASE_SSL_CA;
+  return sslFor(config.DATABASE_URL, config.DATABASE_SSL_CA);
+}
+
+function sslFor(connectionString: string, caPath: string | undefined): pg.PoolConfig['ssl'] {
+  if (isLocal(connectionString)) return false;
   if (caPath && existsSync(caPath)) {
     return { rejectUnauthorized: true, ca: readFileSync(caPath, 'utf8') };
   }
@@ -138,6 +142,70 @@ export async function readOnly<T>(
     ) => (await client.query<R>(text, values as unknown[])).rows;
 
     const result = await work(query, { timeZone: config.ADMIN_TIMEZONE });
+    await client.query('commit');
+    return result;
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * The WEBSITE's database (its own Supabase project), for the website support
+ * inbox. Separate pool, same rules: every query in a read-only transaction
+ * with a statement timeout, and no write path at all.
+ *
+ * Returns `null` when WEB_DATABASE_URL is not set, so the page can explain
+ * how to connect it instead of failing.
+ */
+function getWebPool(): pg.Pool | null {
+  const result = webDbConfig();
+  if (!result.ok) throw new ConfigError(result.problems);
+  const url = result.value.WEB_DATABASE_URL;
+  if (!url) return null;
+
+  // Both projects are on Supabase, so the main CA file verifies this one too.
+  const caPath =
+    result.value.WEB_DATABASE_SSL_CA ?? (process.env.DATABASE_SSL_CA?.trim() || undefined);
+  const key = `${url}|${caPath ?? ''}`;
+  if (globalThis.__auraAdminWebPool?.key === key) return globalThis.__auraAdminWebPool.pool;
+  void globalThis.__auraAdminWebPool?.pool.end().catch(() => undefined);
+
+  const pool = new pg.Pool({
+    connectionString: withoutSslParams(url),
+    ssl: sslFor(url, caPath),
+    max: 2,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+    application_name: 'aura-admin-web',
+    types,
+  });
+  pool.on('error', (err) => console.error('[admin/db] web idle client error:', err.message));
+
+  globalThis.__auraAdminWebPool = { pool, key };
+  return pool;
+}
+
+/** `readOnly` for the website database. Resolves to `null` when it isn't configured. */
+export async function readOnlyWeb<T>(
+  work: (query: Query, context: { timeZone: string }) => Promise<T>,
+): Promise<T | null> {
+  const pool = getWebPool();
+  if (!pool) return null;
+  const db = dbConfig();
+  const timeZone = db.ok ? db.value.ADMIN_TIMEZONE : 'UTC';
+  const client = await pool.connect();
+  try {
+    await client.query('begin transaction isolation level repeatable read read only');
+    await client.query(`set local statement_timeout = '${STATEMENT_TIMEOUT}'`);
+    await client.query(`set local time zone 'UTC'`);
+    const query: Query = async <R extends pg.QueryResultRow>(
+      text: string,
+      values: readonly unknown[] = [],
+    ) => (await client.query<R>(text, values as unknown[])).rows;
+    const result = await work(query, { timeZone });
     await client.query('commit');
     return result;
   } catch (error) {
