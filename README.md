@@ -53,7 +53,7 @@ The app builds without any of these set, so `pnpm build` across the monorepo kee
 
 ## How "active" is defined
 
-Nothing in Aura writes an activity log. `profiles.last_active_at` is only ever its insert default; nothing updates it after sign-up. So activity is **derived** from timestamps the app already writes.
+Nothing in Aura writes an activity log. `profiles.last_active_at` only follows sign-ins and session refreshes (the `sync_last_active` database job, every 15 minutes), which is enough for the backend's "inactive for 7 days" checks but too coarse here. So activity is **derived** from timestamps the app already writes.
 
 The full list lives in [`src/lib/activity.ts`](src/lib/activity.ts). An event counts as **activity** when _she_ did it:
 

@@ -1,9 +1,10 @@
 /**
  * What counts as "activity", and how to read it out of the database.
  *
- * Nothing in Aura writes a dedicated activity log, and `profiles.last_active_at`
- * is only ever its insert default — nothing updates it after sign-up. So
- * activity is DERIVED: every user-initiated write the app already makes leaves
+ * Nothing in Aura writes a dedicated activity log. `profiles.last_active_at`
+ * only tracks sign-ins and session refreshes (`sync_last_active`, every 15
+ * minutes), which is too coarse for the dashboard. So activity is DERIVED:
+ * every user-initiated write the app already makes leaves
  * a timestamp behind (a revealed affirmation, a gratitude entry, a refreshed
  * session, a requested letter…), and the union of those timestamps is her
  * activity log. "Last active" is the newest of them.
