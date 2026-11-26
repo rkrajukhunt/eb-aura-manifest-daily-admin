@@ -1,12 +1,16 @@
 import 'server-only';
 
-import { activityUnionSql } from './activity';
+import { activityUnionSql, SYSTEM_ACTION_KEYS } from './activity';
 import type { AppConfigRow, Platform } from './app-config';
-import { readOnly, readOnlyWeb } from './db';
+import { cachedQuery, hasCachedQuery } from './cache';
+import { readOnly, readOnlyWeb, tableExists } from './db';
 import {
   isUuid,
   likePattern,
   PAGE_SIZE,
+  parseFeedParams,
+  parseSupportParams,
+  parseUserListParams,
   WINDOW_HOURS,
   type FeedParams,
   type SupportParams,
@@ -22,6 +26,16 @@ import { PLAN_SQL, type PlanStatus } from './plan';
  */
 
 const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+
+const SYSTEM_ACTIONS_SQL = SYSTEM_ACTION_KEYS.map((k) => `'${k}'`).join(', ');
+
+function toIso(value: string): string;
+function toIso(value: string | null | undefined): string | null;
+function toIso(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString();
+}
 
 // ---------------------------------------------------------------------------
 // Overview
@@ -92,145 +106,232 @@ export interface Overview {
   actions24h: ActionCount[];
   jobs24h: JobHealth[];
   recent: FeedEvent[];
+  recentUsers: {
+    rows: UserRow[];
+    total: number;
+  };
 }
 
 const USER_ACTIVITY_SINCE_1 = activityUnionSql({ sinceParam: 1, includeSystem: false });
 
 export async function getOverview(): Promise<Overview> {
-  return readOnly(async (query, { timeZone }) => {
-    const since30d = hoursAgo(WINDOW_HOURS['30d'] + 24);
-    const since24h = hoursAgo(WINDOW_HOURS['24h']);
+  const result = await cachedQuery('overview', () =>
+    readOnly(async (query, { timeZone }) => {
+      const since30d = hoursAgo(WINDOW_HOURS['30d'] + 24);
+      const since24h = hoursAgo(WINDOW_HOURS['24h']);
 
-    // Only users who still exist: subscription rows outlive deleted accounts.
-    const [totals] = await query<OverviewTotals>(
-      `with act as materialized (
-         select a.user_id, a.at
+      // Single-snapshot CTE: scans the 30-day activity union once and returns
+      // every overview widget in one database round-trip.
+      const [row] = await query<{
+        totals: OverviewTotals | null;
+        plans: PlanCount[];
+        hourly: HourBucket[];
+        daily: DayBucket[];
+        actions24h: ActionCount[];
+        jobs24h: JobHealth[];
+        recent: FeedEvent[];
+        recent_users: UserRow[];
+      }>(
+        `with act30 as materialized (
+         select a.user_id, a.at, a.action, a.detail
          from (${USER_ACTIVITY_SINCE_1}) a
+       ),
+       act_users as (
+         select a.user_id, a.at
+         from act30 a
          join auth.users u on u.id = a.user_id
-       )
-       select
-         (select count(*) from auth.users)::int as total_users,
-         (select count(*) from auth.users where created_at >= now() - interval '24 hours')::int as new_24h,
-         (select count(*) from auth.users where created_at >= now() - interval '7 days')::int as new_7d,
-         (select count(distinct user_id) from act where at >= now() - interval '1 hour')::int as active_1h,
-         (select count(distinct user_id) from act where at >= now() - interval '24 hours')::int as active_24h,
-         (select count(distinct user_id) from act where at >= now() - interval '7 days')::int as active_7d,
-         (select count(distinct user_id) from act where at >= now() - interval '30 days')::int as active_30d,
-         (select count(*) from public.profiles p join auth.users u on u.id = p.user_id
-            where p.onboarding_completed_at is not null)::int as onboarded,
-         (select count(*) from auth.users where is_anonymous)::int as anonymous`,
-      [since30d],
-    );
-
-    const plans = await query<PlanCount>(
-      `select x.plan, count(*)::int as users,
-              count(*) filter (where x.will_renew = false and x.plan in ('premium', 'trial'))::int as renew_off
-       from (
-         select ${PLAN_SQL} as plan, s.will_renew
-         from public.subscription_state s
-         join auth.users u on u.id = s.user_id
-       ) x
-       group by x.plan`,
-    );
-
-    // Buckets are cut in the admin's time zone, so "today" and the hour
-    // labels mean what she expects even where the offset is not whole hours.
-    const hourly = await query<HourBucket>(
-      `with act as materialized (
-         select a.user_id, a.at from (${USER_ACTIVITY_SINCE_1}) a
+       ),
+       act24 as materialized (
+         select a.user_id, a.at, a.action, a.detail
+         from act30 a
+         where a.at >= $2::timestamptz
+       ),
+       totals as (
+         select
+           (select count(*) from auth.users)::int as total_users,
+           (select count(*) from auth.users where created_at >= now() - interval '24 hours')::int as new_24h,
+           (select count(*) from auth.users where created_at >= now() - interval '7 days')::int as new_7d,
+           (select count(distinct user_id) from act_users where at >= now() - interval '1 hour')::int as active_1h,
+           (select count(distinct user_id) from act_users where at >= now() - interval '24 hours')::int as active_24h,
+           (select count(distinct user_id) from act_users where at >= now() - interval '7 days')::int as active_7d,
+           (select count(distinct user_id) from act_users where at >= now() - interval '30 days')::int as active_30d,
+           (select count(*) from public.profiles p join auth.users u on u.id = p.user_id
+              where p.onboarding_completed_at is not null)::int as onboarded,
+           (select count(*) from auth.users where is_anonymous)::int as anonymous
+       ),
+       plans as (
+         select x.plan, count(*)::int as users,
+                count(*) filter (where x.will_renew = false and x.plan in ('premium', 'trial'))::int as renew_off
+         from (
+           select ${PLAN_SQL} as plan, s.will_renew
+           from public.subscription_state s
+           join auth.users u on u.id = s.user_id
+         ) x
+         group by x.plan
        ),
        hours as (
-         select (gs at time zone $2::text) as h
+         select (gs at time zone $3::text) as h
          from generate_series(
-           date_trunc('hour', now() at time zone $2::text) - interval '23 hours',
-           date_trunc('hour', now() at time zone $2::text),
+           date_trunc('hour', now() at time zone $3::text) - interval '23 hours',
+           date_trunc('hour', now() at time zone $3::text),
            interval '1 hour'
          ) gs
-       )
-       select hours.h as hour,
-              count(distinct act.user_id)::int as users,
-              count(act.user_id)::int as events
-       from hours
-       left join act on act.at >= hours.h and act.at < hours.h + interval '1 hour'
-       group by hours.h
-       order by hours.h`,
-      [since24h, timeZone],
-    );
-
-    const daily = await query<DayBucket>(
-      `with act as materialized (
-         select a.user_id, a.at from (${USER_ACTIVITY_SINCE_1}) a
+       ),
+       hourly as (
+         select hours.h as hour,
+                count(distinct act24.user_id)::int as users,
+                count(act24.user_id)::int as events
+         from hours
+         left join act24 on act24.at >= hours.h and act24.at < hours.h + interval '1 hour'
+         group by hours.h
        ),
        days as (
          select gs::date as d
          from generate_series(
-           ((now() at time zone $2::text)::date - 29)::timestamp,
-           ((now() at time zone $2::text)::date)::timestamp,
+           ((now() at time zone $3::text)::date - 29)::timestamp,
+           ((now() at time zone $3::text)::date)::timestamp,
            interval '1 day'
          ) gs
        ),
        active_days as (
-         select (act.at at time zone $2::text)::date as d, count(distinct act.user_id)::int as active
-         from act group by 1
+         select (act30.at at time zone $3::text)::date as d, count(distinct act30.user_id)::int as active
+         from act30 group by 1
        ),
        signup_days as (
-         select (u.created_at at time zone $2::text)::date as d, count(*)::int as signups
+         select (u.created_at at time zone $3::text)::date as d, count(*)::int as signups
          from auth.users u where u.created_at >= $1::timestamptz group by 1
+       ),
+       daily as (
+         select to_char(days.d, 'YYYY-MM-DD') as day,
+                coalesce(ad.active, 0) as active,
+                coalesce(sd.signups, 0) as signups
+         from days
+         left join active_days ad on ad.d = days.d
+         left join signup_days sd on sd.d = days.d
+       ),
+       actions24h as (
+         select a.action, count(*)::int as events, count(distinct a.user_id)::int as users
+         from act24 a
+         group by a.action
+       ),
+       jobs24h as (
+         select j.artifact::text as artifact,
+                count(*)::int as total,
+                count(*) filter (where j.status = 'succeeded')::int as succeeded,
+                count(*) filter (where j.status = 'failed')::int as failed,
+                count(*) filter (where j.status in ('queued', 'running', 'retrying', 'qa_failed'))::int as in_flight,
+                (percentile_cont(0.5) within group (order by j.latency_ms)
+                   filter (where j.status = 'succeeded'))::int as p50_ms
+         from public.generation_jobs j
+         where j.created_at >= $2::timestamptz
+         group by j.artifact
+       ),
+       recent as (
+         select a.user_id, a.at, a.action, a.detail,
+                u.email::text as email, p.name, (u.id is null) as deleted
+         from act24 a
+         left join auth.users u on u.id = a.user_id
+         left join public.profiles p on p.user_id = a.user_id
+         order by a.at desc, a.action
+         limit 12
+       ),
+       recent_users as (
+         select u.id, u.email::text as email, p.name, u.created_at, u.last_sign_in_at,
+                u.raw_app_meta_data ->> 'provider' as provider,
+                coalesce(u.is_anonymous, false) as is_anonymous,
+                p.onboarding_completed_at, p.timezone,
+                ${PLAN_SQL} as plan, s.will_renew, s.product_id,
+                le.at as last_active_at, le.action as last_action, le.detail as last_action_detail
+         from (
+           select distinct on (a.user_id) a.user_id, a.at, a.action, a.detail
+           from act24 a
+           order by a.user_id, a.at desc
+         ) le
+         join auth.users u on u.id = le.user_id
+         left join public.profiles p on p.user_id = u.id
+         left join public.subscription_state s on s.user_id = u.id
+         order by le.at desc, u.created_at desc
+         limit 8
        )
-       select to_char(days.d, 'YYYY-MM-DD') as day,
-              coalesce(ad.active, 0) as active,
-              coalesce(sd.signups, 0) as signups
-       from days
-       left join active_days ad on ad.d = days.d
-       left join signup_days sd on sd.d = days.d
-       order by days.d`,
-      [since30d, timeZone],
-    );
+       select
+         (select row_to_json(totals) from totals) as totals,
+         (select coalesce(jsonb_agg(plans), '[]'::jsonb) from plans) as plans,
+         (select coalesce(jsonb_agg(hourly order by hourly.hour), '[]'::jsonb) from hourly) as hourly,
+         (select coalesce(jsonb_agg(daily order by daily.day), '[]'::jsonb) from daily) as daily,
+         (select coalesce(jsonb_agg(actions24h order by actions24h.users desc, actions24h.events desc), '[]'::jsonb) from actions24h) as actions24h,
+         (select coalesce(jsonb_agg(jobs24h order by jobs24h.total desc), '[]'::jsonb) from jobs24h) as jobs24h,
+         (select coalesce(jsonb_agg(recent order by recent.at desc, recent.action), '[]'::jsonb) from recent) as recent,
+         (select coalesce(jsonb_agg(recent_users order by recent_users.last_active_at desc, recent_users.created_at desc), '[]'::jsonb) from recent_users) as recent_users`,
+        [since30d, since24h, timeZone],
+      );
 
-    const actions24h = await query<ActionCount>(
-      `select a.action, count(*)::int as events, count(distinct a.user_id)::int as users
-       from (${USER_ACTIVITY_SINCE_1}) a
-       group by a.action
-       order by users desc, events desc`,
-      [since24h],
-    );
+      const totals = row?.totals ?? emptyTotals();
+      return {
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        totals,
+        plans: row?.plans ?? [],
+        hourly: (row?.hourly ?? []).map((h) => ({ ...h, hour: toIso(h.hour) })),
+        daily: row?.daily ?? [],
+        actions24h: row?.actions24h ?? [],
+        jobs24h: row?.jobs24h ?? [],
+        recent: (row?.recent ?? []).map((e) => ({ ...e, at: toIso(e.at) })),
+        recentUsers: {
+          rows: (row?.recent_users ?? []).map(normalizeUserRow),
+          total: totals.active_24h,
+        },
+      };
+    }),
+  );
+  warmDashboardDefaults();
+  return result;
+}
 
-    // Every artifact, cron-made included: this is pipeline health, not activity.
-    const jobs24h = await query<JobHealth>(
-      `select j.artifact::text as artifact,
-              count(*)::int as total,
-              count(*) filter (where j.status = 'succeeded')::int as succeeded,
-              count(*) filter (where j.status = 'failed')::int as failed,
-              count(*) filter (where j.status in ('queued', 'running', 'retrying', 'qa_failed'))::int as in_flight,
-              (percentile_cont(0.5) within group (order by j.latency_ms)
-                 filter (where j.status = 'succeeded'))::int as p50_ms
-       from public.generation_jobs j
-       where j.created_at >= $1::timestamptz
-       group by j.artifact
-       order by total desc`,
-      [since24h],
-    );
+declare global {
+  var __auraAdminWarming: boolean | undefined;
+}
 
-    const recent = await feedRows(query, {
-      since: since24h,
-      includeSystem: false,
-      action: null,
-      limit: 12,
-      offset: 0,
-    });
+/**
+ * Quietly pre-warms default tab queries one-by-one after Overview loads so
+ * clicking Users, Activity, Support, or App versions renders immediately.
+ */
+function warmDashboardDefaults(): void {
+  if (globalThis.__auraAdminWarming) return;
+  const usersParams = parseUserListParams({});
+  const feedParams = parseFeedParams({});
+  const supportParams = parseSupportParams({});
 
-    return {
-      timeZone,
-      generatedAt: new Date().toISOString(),
-      totals: totals ?? emptyTotals(),
-      plans,
-      hourly,
-      daily,
-      actions24h,
-      jobs24h,
-      recent: recent.rows,
-    };
-  });
+  const tasks: { key: string; run: () => Promise<unknown> }[] = [
+    { key: `users:${JSON.stringify(usersParams)}`, run: () => listUsers(usersParams) },
+    { key: `feed:${JSON.stringify(feedParams)}`, run: () => getFeed(feedParams) },
+    {
+      key: `support:${JSON.stringify(supportParams)}`,
+      run: () => getSupportMessages(supportParams),
+    },
+    { key: 'app-config', run: () => getAppConfigs() },
+  ].filter((t) => !hasCachedQuery(t.key));
+
+  if (tasks.length === 0) return;
+  globalThis.__auraAdminWarming = true;
+  void (async () => {
+    try {
+      for (const task of tasks) {
+        await task.run().catch(() => undefined);
+      }
+    } finally {
+      globalThis.__auraAdminWarming = false;
+    }
+  })();
+}
+
+function normalizeUserRow(user: UserRow): UserRow {
+  return {
+    ...user,
+    created_at: toIso(user.created_at),
+    last_sign_in_at: toIso(user.last_sign_in_at),
+    onboarding_completed_at: toIso(user.onboarding_completed_at),
+    last_active_at: toIso(user.last_active_at),
+  };
 }
 
 function emptyTotals(): OverviewTotals {
@@ -308,16 +409,18 @@ export interface Feed {
 }
 
 export async function getFeed(params: FeedParams): Promise<Feed> {
-  return readOnly(async (query, { timeZone }) => {
-    const result = await feedRows(query, {
-      since: hoursAgo(WINDOW_HOURS[params.window]),
-      includeSystem: params.includeSystem,
-      action: params.action === 'all' ? null : params.action,
-      limit: PAGE_SIZE,
-      offset: (params.page - 1) * PAGE_SIZE,
-    });
-    return { timeZone, generatedAt: new Date().toISOString(), pageSize: PAGE_SIZE, ...result };
-  });
+  return cachedQuery(`feed:${JSON.stringify(params)}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const result = await feedRows(query, {
+        since: hoursAgo(WINDOW_HOURS[params.window]),
+        includeSystem: params.includeSystem,
+        action: params.action === 'all' ? null : params.action,
+        limit: PAGE_SIZE,
+        offset: (params.page - 1) * PAGE_SIZE,
+      });
+      return { timeZone, generatedAt: new Date().toISOString(), pageSize: PAGE_SIZE, ...result };
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -354,10 +457,12 @@ export interface UserList {
  * The newest user-initiated event per user — "last active" and "last action".
  * Scoped to one user (`$userParam`) on the detail page, so it reads only her rows.
  */
-function lastEventCte(userParam?: number): string {
-  const union = activityUnionSql(
-    userParam === undefined ? { includeSystem: false } : { includeSystem: false, userParam },
-  );
+function lastEventCte(options?: { userParam?: number; sinceParam?: number }): string {
+  const union = activityUnionSql({
+    includeSystem: false,
+    ...(options?.userParam !== undefined ? { userParam: options.userParam } : {}),
+    ...(options?.sinceParam !== undefined ? { sinceParam: options.sinceParam } : {}),
+  });
   return `last_event as (
   select distinct on (a.user_id) a.user_id, a.at, a.action, a.detail
   from (${union}) a
@@ -393,57 +498,68 @@ const ACTIVE_SQL: Record<Exclude<UserListParams['active'], 'all'>, string> = {
 };
 
 export async function listUsers(params: UserListParams): Promise<UserList> {
-  const values: unknown[] = [];
-  const bind = (value: unknown) => {
-    values.push(value);
-    return `$${values.length}`;
-  };
+  return cachedQuery(`users:${JSON.stringify(params)}`, () => {
+    const values: unknown[] = [];
+    const bind = (value: unknown) => {
+      values.push(value);
+      return `$${values.length}`;
+    };
 
-  const conditions: string[] = [];
-  if (params.q) {
-    const pattern = bind(likePattern(params.q));
-    const idMatch = isUuid(params.q) ? ` or r.id = ${bind(params.q)}::uuid` : '';
-    conditions.push(
-      `(r.email ilike ${pattern} escape '\\' or r.name ilike ${pattern} escape '\\'${idMatch})`,
-    );
-  }
-  if (params.active !== 'all') conditions.push(ACTIVE_SQL[params.active]);
-  if (params.plan !== 'all') conditions.push(`r.plan = ${bind(params.plan)}`);
-  if (params.onboarding === 'complete') conditions.push('r.onboarding_completed_at is not null');
-  if (params.onboarding === 'incomplete') conditions.push('r.onboarding_completed_at is null');
+    // Push active-window lower bound down into every activity source when
+    // filtering to a recent window (+1h buffer prevents boundary clock-skew misses).
+    let sinceParam: number | undefined;
+    if (params.active === '24h' || params.active === '7d' || params.active === '30d') {
+      values.push(hoursAgo(WINDOW_HOURS[params.active] + 1));
+      sinceParam = values.length;
+    }
 
-  const limit = bind(PAGE_SIZE);
-  const offset = bind((params.page - 1) * PAGE_SIZE);
+    const conditions: string[] = [];
+    if (params.q) {
+      const pattern = bind(likePattern(params.q));
+      const idMatch = isUuid(params.q) ? ` or r.id = ${bind(params.q)}::uuid` : '';
+      conditions.push(
+        `(r.email ilike ${pattern} escape '\\' or r.name ilike ${pattern} escape '\\'${idMatch})`,
+      );
+    }
+    if (params.active !== 'all') conditions.push(ACTIVE_SQL[params.active]);
+    if (params.plan !== 'all') conditions.push(`r.plan = ${bind(params.plan)}`);
+    if (params.onboarding === 'complete') conditions.push('r.onboarding_completed_at is not null');
+    if (params.onboarding === 'incomplete') conditions.push('r.onboarding_completed_at is null');
 
-  return readOnly(async (query, { timeZone }) => {
-    const rows = await query<UserRow & { total: number }>(
-      `with ${lastEventCte()}, ${USER_ROWS_CTE}
+    const limit = bind(PAGE_SIZE);
+    const offset = bind((params.page - 1) * PAGE_SIZE);
+    const cte = lastEventCte(sinceParam === undefined ? undefined : { sinceParam });
+
+    return readOnly(async (query, { timeZone }) => {
+      const rows = await query<UserRow & { total: number }>(
+        `with ${cte}, ${USER_ROWS_CTE}
        select r.*, count(*) over ()::int as total
        from user_rows r
        ${conditions.length ? `where ${conditions.join(' and ')}` : ''}
        order by ${SORT_SQL[params.sort]}
        limit ${limit} offset ${offset}`,
-      values,
-    );
+        values,
+      );
 
-    let total = rows[0]?.total ?? 0;
-    if (rows.length === 0 && params.page > 1) {
-      const [count] = await query<{ total: number }>(
-        `with ${lastEventCte()}, ${USER_ROWS_CTE}
+      let total = rows[0]?.total ?? 0;
+      if (rows.length === 0 && params.page > 1) {
+        const [count] = await query<{ total: number }>(
+          `with ${cte}, ${USER_ROWS_CTE}
          select count(*)::int as total from user_rows r
          ${conditions.length ? `where ${conditions.join(' and ')}` : ''}`,
-        values.slice(0, -2),
-      );
-      total = count?.total ?? 0;
-    }
+          values.slice(0, -2),
+        );
+        total = count?.total ?? 0;
+      }
 
-    return {
-      timeZone,
-      generatedAt: new Date().toISOString(),
-      pageSize: PAGE_SIZE,
-      total,
-      rows: rows.map(({ total: _total, ...row }) => row),
-    };
+      return {
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        pageSize: PAGE_SIZE,
+        total,
+        rows: rows.map(({ total: _total, ...row }) => row),
+      };
+    });
   });
 }
 
@@ -573,114 +689,171 @@ function jsonTimestamp(value: unknown): string | null {
 export async function getUser(id: string): Promise<UserDetail | null> {
   if (!isUuid(id)) return null;
 
-  return readOnly(async (query, { timeZone }) => {
-    const [profile] = await query<UserProfile>(
-      `with ${lastEventCte(1)}, ${USER_ROWS_CTE}
-       select r.*, p.pronoun, p.arrival_time::text as arrival_time, p.voice_id,
-              p.updated_at as profile_updated_at, u.email_confirmed_at,
-              array(select jsonb_array_elements_text(coalesce(u.raw_app_meta_data -> 'providers', '[]'::jsonb))) as providers
-       from user_rows r
-       join auth.users u on u.id = r.id
-       left join public.profiles p on p.user_id = r.id
-       where r.id = $1::uuid`,
-      [id],
-    );
-    if (!profile) return null;
+  return cachedQuery(`user:${id}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const userActivityAll = activityUnionSql({ includeSystem: true, userParam: 1 });
+      const [row] = await query<{
+        profile: UserProfile | null;
+        subscription: SubscriptionDetail | null;
+        counts: UserCounts | null;
+        sessions: { s: Record<string, unknown>; last_refresh: unknown }[];
+        jobs: JobRow[];
+        prefs: NotificationPrefs | null;
+        timeline: TimelineEvent[];
+      }>(
+        `with user_act as materialized (
+         select a.at, a.action, a.detail
+         from (${userActivityAll}) a
+       ),
+       last_event as (
+         select a.at, a.action, a.detail
+         from user_act a
+         where a.action not in (${SYSTEM_ACTIONS_SQL})
+         order by a.at desc
+         limit 1
+       ),
+       profile_row as (
+         select u.id, u.email::text as email, p.name, u.created_at, u.last_sign_in_at,
+                u.raw_app_meta_data ->> 'provider' as provider,
+                coalesce(u.is_anonymous, false) as is_anonymous,
+                p.onboarding_completed_at, p.timezone,
+                ${PLAN_SQL} as plan, s.will_renew, s.product_id,
+                le.at as last_active_at, le.action as last_action, le.detail as last_action_detail,
+                p.pronoun, p.arrival_time::text as arrival_time, p.voice_id,
+                p.updated_at as profile_updated_at, u.email_confirmed_at,
+                array(select jsonb_array_elements_text(coalesce(u.raw_app_meta_data -> 'providers', '[]'::jsonb))) as providers
+         from auth.users u
+         left join public.profiles p on p.user_id = u.id
+         left join public.subscription_state s on s.user_id = u.id
+         left join last_event le on true
+         where u.id = $1::uuid
+       ),
+       sub_row as (
+         select entitlement::text as entitlement, product_id, period_type::text as period_type,
+                expires_at, will_renew, lapsed_at, last_event, last_event_at, rc_app_user_id, updated_at,
+                is_sandbox,
+                exists (select 1 from public.internal_accounts ia where ia.user_id = $1::uuid) as is_internal,
+                (select ia.note from public.internal_accounts ia where ia.user_id = $1::uuid) as internal_note
+         from public.subscription_state where user_id = $1::uuid
+       ),
+       counts_row as (
+         select
+           (select count(*) from public.moments where user_id = $1::uuid and status = 'ready')::int as moments_ready,
+           (select count(*) from public.moments where user_id = $1::uuid and status = 'ready' and type = 'letter')::int as letters,
+           (select count(*) from public.moments where user_id = $1::uuid and status = 'ready' and type = 'ondemand')::int as manifests,
+           (select count(*) from public.moments where user_id = $1::uuid and favorited_at is not null)::int as moments_kept,
+           (select count(*) from public.gratitude_entries where user_id = $1::uuid)::int as gratitude,
+           (select count(*) from public.affirmations where user_id = $1::uuid and revealed_at is not null)::int as affirmations_revealed,
+           (select count(*) from public.affirmations where user_id = $1::uuid and saved_at is not null)::int as affirmations_saved,
+           (select count(*) from public.favorites where user_id = $1::uuid)::int as favorites,
+           (select count(*) from public.people where user_id = $1::uuid and active)::int as people,
+           (select count(*) from public.memory_items where user_id = $1::uuid and deleted_at is null)::int as memories,
+           (select count(*) from public.notification_sends where user_id = $1::uuid)::int as notifications_sent,
+           (select count(*) from public.notification_sends where user_id = $1::uuid and opened_at is not null)::int as notifications_opened,
+           (select count(*) from public.notification_tokens where user_id = $1::uuid and active)::int as push_tokens,
+           (select manifest_used from public.usage_credits where user_id = $1::uuid order by week_start desc limit 1) as manifest_used_latest_week,
+           (select to_char(week_start, 'YYYY-MM-DD') from public.usage_credits where user_id = $1::uuid order by week_start desc limit 1) as latest_week_start,
+           (select count(distinct (a.at at time zone $3::text)::date) from user_act a
+              where a.action not in (${SYSTEM_ACTIONS_SQL}) and a.at >= $2::timestamptz)::int as active_days_30
+       ),
+       session_rows as (
+         select to_jsonb(s) as s,
+                (select max(rt.created_at) from auth.refresh_tokens rt where rt.session_id = s.id) as last_refresh
+         from auth.sessions s
+         where s.user_id = $1::uuid
+         order by s.created_at desc
+         limit 10
+       ),
+       job_rows as (
+         select id, artifact::text as artifact, status::text as status, attempt,
+                left(error, 240) as error, latency_ms, created_at, finished_at
+         from public.generation_jobs
+         where user_id = $1::uuid
+         order by created_at desc
+         limit 20
+       ),
+       prefs_row as (
+         select arrival_enabled, affirmation_nudge::text as affirmation_nudge, softened, ignored_arrival_count
+         from public.notification_prefs where user_id = $1::uuid
+       ),
+       timeline_rows as (
+         select a.at, a.action, a.detail
+         from user_act a
+         order by a.at desc
+         limit 150
+       )
+       select
+         (select row_to_json(profile_row) from profile_row) as profile,
+         (select row_to_json(sub_row) from sub_row) as subscription,
+         (select row_to_json(counts_row) from counts_row) as counts,
+         (select coalesce(jsonb_agg(session_rows), '[]'::jsonb) from session_rows) as sessions,
+         (select coalesce(jsonb_agg(job_rows order by job_rows.created_at desc), '[]'::jsonb) from job_rows) as jobs,
+         (select row_to_json(prefs_row) from prefs_row) as prefs,
+         (select coalesce(jsonb_agg(timeline_rows order by timeline_rows.at desc), '[]'::jsonb) from timeline_rows) as timeline`,
+        [id, hoursAgo(WINDOW_HOURS['30d']), timeZone],
+      );
 
-    const [subscription] = await query<SubscriptionDetail>(
-      `select entitlement::text as entitlement, product_id, period_type::text as period_type,
-              expires_at, will_renew, lapsed_at, last_event, last_event_at, rc_app_user_id, updated_at,
-              is_sandbox,
-              exists (select 1 from public.internal_accounts ia where ia.user_id = $1::uuid) as is_internal,
-              (select ia.note from public.internal_accounts ia where ia.user_id = $1::uuid) as internal_note
-       from public.subscription_state where user_id = $1::uuid`,
-      [id],
-    );
+      if (!row?.profile) return null;
 
-    const userActivity = activityUnionSql({ includeSystem: false, userParam: 1, sinceParam: 2 });
-    const [counts] = await query<UserCounts>(
-      `select
-         (select count(*) from public.moments where user_id = $1::uuid and status = 'ready')::int as moments_ready,
-         (select count(*) from public.moments where user_id = $1::uuid and status = 'ready' and type = 'letter')::int as letters,
-         (select count(*) from public.moments where user_id = $1::uuid and status = 'ready' and type = 'ondemand')::int as manifests,
-         (select count(*) from public.moments where user_id = $1::uuid and favorited_at is not null)::int as moments_kept,
-         (select count(*) from public.gratitude_entries where user_id = $1::uuid)::int as gratitude,
-         (select count(*) from public.affirmations where user_id = $1::uuid and revealed_at is not null)::int as affirmations_revealed,
-         (select count(*) from public.affirmations where user_id = $1::uuid and saved_at is not null)::int as affirmations_saved,
-         (select count(*) from public.favorites where user_id = $1::uuid)::int as favorites,
-         (select count(*) from public.people where user_id = $1::uuid and active)::int as people,
-         (select count(*) from public.memory_items where user_id = $1::uuid and deleted_at is null)::int as memories,
-         (select count(*) from public.notification_sends where user_id = $1::uuid)::int as notifications_sent,
-         (select count(*) from public.notification_sends where user_id = $1::uuid and opened_at is not null)::int as notifications_opened,
-         (select count(*) from public.notification_tokens where user_id = $1::uuid and active)::int as push_tokens,
-         (select manifest_used from public.usage_credits where user_id = $1::uuid order by week_start desc limit 1) as manifest_used_latest_week,
-         (select to_char(week_start, 'YYYY-MM-DD') from public.usage_credits where user_id = $1::uuid order by week_start desc limit 1) as latest_week_start,
-         (select count(distinct (a.at at time zone $3::text)::date) from (${userActivity}) a)::int as active_days_30`,
-      [id, hoursAgo(WINDOW_HOURS['30d']), timeZone],
-    );
-
-    // to_jsonb keeps this working across GoTrue versions: columns such as
-    // `refreshed_at` and `user_agent` were added over time.
-    const sessionRows = await query<{ s: Record<string, unknown>; last_refresh: string | null }>(
-      `select to_jsonb(s) as s,
-              (select max(rt.created_at) from auth.refresh_tokens rt
-                 where rt.session_id = s.id) as last_refresh
-       from auth.sessions s
-       where s.user_id = $1::uuid
-       order by s.created_at desc
-       limit 10`,
-      [id],
-    );
-    const sessions: SessionInfo[] = sessionRows.map(({ s, last_refresh }) => {
-      const seen = [last_refresh, jsonTimestamp(s.refreshed_at), jsonTimestamp(s.updated_at)]
-        .filter((v): v is string => typeof v === 'string')
-        .sort()
-        .at(-1);
-      return {
-        id: String(s.id ?? ''),
-        created_at: jsonTimestamp(s.created_at),
-        last_seen_at: seen ?? jsonTimestamp(s.created_at),
-        user_agent: typeof s.user_agent === 'string' ? s.user_agent : null,
-        not_after: jsonTimestamp(s.not_after),
+      const profile: UserProfile = {
+        ...row.profile,
+        ...normalizeUserRow(row.profile),
+        profile_updated_at: toIso(row.profile.profile_updated_at),
+        email_confirmed_at: toIso(row.profile.email_confirmed_at),
       };
-    });
 
-    const jobs = await query<JobRow>(
-      `select id, artifact::text as artifact, status::text as status, attempt,
-              left(error, 240) as error, latency_ms, created_at, finished_at
-       from public.generation_jobs
-       where user_id = $1::uuid
-       order by created_at desc
-       limit 20`,
-      [id],
-    );
+      const subscription: SubscriptionDetail | null = row.subscription
+        ? {
+            ...row.subscription,
+            expires_at: toIso(row.subscription.expires_at),
+            lapsed_at: toIso(row.subscription.lapsed_at),
+            last_event_at: toIso(row.subscription.last_event_at),
+            updated_at: toIso(row.subscription.updated_at),
+          }
+        : null;
 
-    const [prefs] = await query<NotificationPrefs>(
-      `select arrival_enabled, affirmation_nudge::text as affirmation_nudge, softened, ignored_arrival_count
-       from public.notification_prefs where user_id = $1::uuid`,
-      [id],
-    );
+      const sessions: SessionInfo[] = (row.sessions ?? []).map(({ s, last_refresh }) => {
+        const seen = [
+          jsonTimestamp(last_refresh),
+          jsonTimestamp(s.refreshed_at),
+          jsonTimestamp(s.updated_at),
+        ]
+          .filter((v): v is string => typeof v === 'string')
+          .sort()
+          .at(-1);
+        return {
+          id: String(s.id ?? ''),
+          created_at: jsonTimestamp(s.created_at),
+          last_seen_at: seen ?? jsonTimestamp(s.created_at),
+          user_agent: typeof s.user_agent === 'string' ? s.user_agent : null,
+          not_after: jsonTimestamp(s.not_after),
+        };
+      });
 
-    const timeline = await query<TimelineEvent>(
-      `select a.at, a.action, a.detail
-       from (${activityUnionSql({ includeSystem: true, userParam: 1 })}) a
-       order by a.at desc
-       limit 150`,
-      [id],
-    );
+      const jobs: JobRow[] = (row.jobs ?? []).map((job) => ({
+        ...job,
+        created_at: toIso(job.created_at),
+        finished_at: toIso(job.finished_at),
+      }));
 
-    return {
-      timeZone,
-      generatedAt: new Date().toISOString(),
-      profile,
-      subscription: subscription ?? null,
-      counts: counts ?? emptyCounts(),
-      sessions,
-      jobs,
-      prefs: prefs ?? null,
-      timeline,
-    };
-  });
+      const timeline: TimelineEvent[] = (row.timeline ?? []).map((event) => ({
+        ...event,
+        at: toIso(event.at),
+      }));
+
+      return {
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        profile,
+        subscription,
+        counts: row.counts ?? emptyCounts(),
+        sessions,
+        jobs,
+        prefs: row.prefs ?? null,
+        timeline,
+      };
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -698,41 +871,43 @@ export interface AppConfigs {
   generatedAt: string;
 }
 
-export async function getAppConfigs(): Promise<AppConfigs | null> {
-  return readOnly(async (query, { timeZone }) => {
-    const [exists] = await query<{ ok: boolean }>(
-      `select to_regclass('public.app_config') is not null as ok`,
-    );
-    if (!exists?.ok) return null;
+export async function getAppConfigs(options?: { fresh?: boolean }): Promise<AppConfigs | null> {
+  return cachedQuery(
+    'app-config',
+    () =>
+      readOnly(async (query, { timeZone }) => {
+        if (!(await tableExists(query, 'public.app_config'))) return null;
 
-    const rows = await query<{
-      platform: Platform;
-      min_version: string;
-      latest_version: string;
-      store_url: string;
-      message: string | null;
-      updated_at: string;
-      revision: string;
-    }>(
-      `select platform, min_version, latest_version, store_url, message, updated_at,
+        const rows = await query<{
+          platform: Platform;
+          min_version: string;
+          latest_version: string;
+          store_url: string;
+          message: string | null;
+          updated_at: string;
+          revision: string;
+        }>(
+          `select platform, min_version, latest_version, store_url, message, updated_at,
               updated_at::text as revision
          from public.app_config
         order by case platform when 'ios' then 0 else 1 end`,
-    );
-    return {
-      rows: rows.map((row) => ({
-        platform: row.platform,
-        minVersion: row.min_version,
-        latestVersion: row.latest_version,
-        storeUrl: row.store_url,
-        message: row.message,
-        updatedAt: row.updated_at,
-        revision: row.revision,
-      })),
-      timeZone,
-      generatedAt: new Date().toISOString(),
-    };
-  });
+        );
+        return {
+          rows: rows.map((row) => ({
+            platform: row.platform,
+            minVersion: row.min_version,
+            latestVersion: row.latest_version,
+            storeUrl: row.store_url,
+            message: row.message,
+            updatedAt: row.updated_at,
+            revision: row.revision,
+          })),
+          timeZone,
+          generatedAt: new Date().toISOString(),
+        };
+      }),
+    { freshMs: 30_000, staleMs: 180_000, ...(options?.fresh ? { fresh: true } : {}) },
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -768,54 +943,61 @@ export interface SupportMessages {
  * yet (the migration has not reached this database), so the page can say so.
  */
 export async function getSupportMessages(params: SupportParams): Promise<SupportMessages | null> {
-  const values: unknown[] = [];
-  const bind = (value: unknown) => {
-    values.push(value);
-    return `$${values.length}`;
-  };
+  return cachedQuery(`support:${JSON.stringify(params)}`, () => {
+    const values: unknown[] = [];
+    const bind = (value: unknown) => {
+      values.push(value);
+      return `$${values.length}`;
+    };
 
-  let where = '';
-  if (params.q) {
-    const pattern = bind(likePattern(params.q));
-    where = `where (m.message ilike ${pattern} escape '\\'
+    let where = '';
+    if (params.q) {
+      const pattern = bind(likePattern(params.q));
+      where = `where (m.message ilike ${pattern} escape '\\'
                or m.reply_email ilike ${pattern} escape '\\'
                or u.email ilike ${pattern} escape '\\')`;
-  }
-  const limit = bind(PAGE_SIZE);
-  const offset = bind((params.page - 1) * PAGE_SIZE);
+    }
+    const limit = bind(PAGE_SIZE);
+    const offset = bind((params.page - 1) * PAGE_SIZE);
 
-  return readOnly(async (query, { timeZone }) => {
-    const [exists] = await query<{ ok: boolean }>(
-      `select to_regclass('public.support_messages') is not null as ok`,
-    );
-    if (!exists?.ok) return null;
+    return readOnly(async (query, { timeZone }) => {
+      if (!(await tableExists(query, 'public.support_messages'))) return null;
 
-    const rows = await query<SupportMessageRow & { total: number }>(
-      `select m.id, m.user_id, m.message, m.reply_email, m.platform, m.app_version, m.created_at,
-              u.email::text as account_email, p.name,
-              coalesce(u.is_anonymous, false) as is_anonymous,
-              count(*) over ()::int as total
-         from public.support_messages m
-         left join auth.users u on u.id = m.user_id
-         left join public.profiles p on p.user_id = m.user_id
-         ${where}
-        order by m.created_at desc
-        limit ${limit} offset ${offset}`,
-      values,
-    );
-    const [week] = await query<{ n: number }>(
-      `select count(*)::int as n from public.support_messages
-        where created_at >= now() - interval '7 days'`,
-    );
+      const [row] = await query<{
+        rows: SupportMessageRow[];
+        total: number;
+        last_week: number;
+      }>(
+        `with filtered as (
+         select m.id, m.user_id, m.message, m.reply_email, m.platform, m.app_version, m.created_at,
+                u.email::text as account_email, p.name,
+                coalesce(u.is_anonymous, false) as is_anonymous
+           from public.support_messages m
+           left join auth.users u on u.id = m.user_id
+           left join public.profiles p on p.user_id = m.user_id
+           ${where}
+       ),
+       paged as (
+         select * from filtered
+         order by created_at desc
+         limit ${limit} offset ${offset}
+       )
+       select
+         (select coalesce(jsonb_agg(paged order by paged.created_at desc), '[]'::jsonb) from paged) as rows,
+         (select count(*)::int from filtered) as total,
+         (select count(*)::int from public.support_messages where created_at >= now() - interval '7 days') as last_week`,
+        values,
+      );
 
-    return {
-      timeZone,
-      generatedAt: new Date().toISOString(),
-      rows: rows.map(({ total: _total, ...row }) => row),
-      total: rows[0]?.total ?? 0,
-      lastWeek: week?.n ?? 0,
-      pageSize: PAGE_SIZE,
-    };
+      return {
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        rows: (row?.rows ?? []).map((r) => ({ ...r, created_at: toIso(r.created_at) })),
+        total: row?.total ?? 0,
+        lastWeek: row?.last_week ?? 0,
+        pageSize: PAGE_SIZE,
+      };
+    });
   });
 }
 
@@ -850,53 +1032,62 @@ export type WebSupportMessages =
  * website's migration (create_support_messages) has been run there.
  */
 export async function getWebSupportMessages(params: SupportParams): Promise<WebSupportMessages> {
-  const values: unknown[] = [];
-  const bind = (value: unknown) => {
-    values.push(value);
-    return `$${values.length}`;
-  };
-
-  let where = '';
-  if (params.q) {
-    const pattern = bind(likePattern(params.q));
-    where = `where (m.message ilike ${pattern} escape '\\'
-               or m.email ilike ${pattern} escape '\\'
-               or m.name ilike ${pattern} escape '\\')`;
-  }
-  const limit = bind(PAGE_SIZE);
-  const offset = bind((params.page - 1) * PAGE_SIZE);
-
-  const result = await readOnlyWeb(async (query, { timeZone }): Promise<WebSupportMessages> => {
-    const [exists] = await query<{ ok: boolean }>(
-      `select to_regclass('public.support_messages') is not null as ok`,
-    );
-    if (!exists?.ok) return { status: 'missing-table' };
-
-    const rows = await query<WebSupportMessageRow & { total: number }>(
-      `select m.id, m.name, m.email, m.category, m.message, m.source, m.country, m.created_at,
-              count(*) over ()::int as total
-         from public.support_messages m
-         ${where}
-        order by m.created_at desc
-        limit ${limit} offset ${offset}`,
-      values,
-    );
-    const [week] = await query<{ n: number }>(
-      `select count(*)::int as n from public.support_messages
-        where created_at >= now() - interval '7 days'`,
-    );
-
-    return {
-      status: 'ok',
-      timeZone,
-      generatedAt: new Date().toISOString(),
-      rows: rows.map(({ total: _total, ...row }) => row),
-      total: rows[0]?.total ?? 0,
-      lastWeek: week?.n ?? 0,
-      pageSize: PAGE_SIZE,
+  return cachedQuery(`web-support:${JSON.stringify(params)}`, async () => {
+    const values: unknown[] = [];
+    const bind = (value: unknown) => {
+      values.push(value);
+      return `$${values.length}`;
     };
+
+    let where = '';
+    if (params.q) {
+      const pattern = bind(likePattern(params.q));
+      where = `where (m.message ilike ${pattern} escape '\\'
+                 or m.email ilike ${pattern} escape '\\'
+                 or m.name ilike ${pattern} escape '\\')`;
+    }
+    const limit = bind(PAGE_SIZE);
+    const offset = bind((params.page - 1) * PAGE_SIZE);
+
+    const result = await readOnlyWeb(async (query, { timeZone }): Promise<WebSupportMessages> => {
+      if (!(await tableExists(query, 'public.support_messages', 'web'))) {
+        return { status: 'missing-table' };
+      }
+
+      const [row] = await query<{
+        rows: WebSupportMessageRow[];
+        total: number;
+        last_week: number;
+      }>(
+        `with filtered as (
+           select m.id, m.name, m.email, m.category, m.message, m.source, m.country, m.created_at
+             from public.support_messages m
+             ${where}
+         ),
+         paged as (
+           select * from filtered
+           order by created_at desc
+           limit ${limit} offset ${offset}
+         )
+         select
+           (select coalesce(jsonb_agg(paged order by paged.created_at desc), '[]'::jsonb) from paged) as rows,
+           (select count(*)::int from filtered) as total,
+           (select count(*)::int from public.support_messages where created_at >= now() - interval '7 days') as last_week`,
+        values,
+      );
+
+      return {
+        status: 'ok',
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        rows: (row?.rows ?? []).map((r) => ({ ...r, created_at: toIso(r.created_at) })),
+        total: row?.total ?? 0,
+        lastWeek: row?.last_week ?? 0,
+        pageSize: PAGE_SIZE,
+      };
+    });
+    return result ?? { status: 'unconfigured' };
   });
-  return result ?? { status: 'unconfigured' };
 }
 
 // ---------------------------------------------------------------------------
@@ -989,93 +1180,119 @@ export interface UserData {
 export async function getUserData(id: string): Promise<UserData | null> {
   if (!isUuid(id)) return null;
 
-  return readOnly(async (query, { timeZone }) => {
-    const [header] = await query<UserData['header']>(
-      `select u.id, u.email, p.name, p.onboarding_completed_at, ${PLAN_SQL} as plan
-       from auth.users u
-       left join public.profiles p on p.user_id = u.id
-       left join public.subscription_state s on s.user_id = u.id
-       where u.id = $1::uuid`,
-      [id],
-    );
-    if (!header) return null;
+  return cachedQuery(`user-data:${id}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const [row] = await query<{
+        header: UserData['header'] | null;
+        profile: UserData['profile'];
+        answers: UserData['answers'];
+        people: UserData['people'];
+        memories: UserData['memories'];
+        phrases: UserData['phrases'];
+        never_include: string[];
+        gratitude: UserData['gratitude'];
+        moments: UserData['moments'];
+        affirmations: UserData['affirmations'];
+      }>(
+        `with header_row as (
+         select u.id, u.email::text as email, p.name, p.onboarding_completed_at, ${PLAN_SQL} as plan
+         from auth.users u
+         left join public.profiles p on p.user_id = u.id
+         left join public.subscription_state s on s.user_id = u.id
+         where u.id = $1::uuid
+       ),
+       profile_row as (
+         select name, pronoun, feeling, values, struggle, self_description, dream_home, dream_city,
+                free_text_note, arrival_time::text as arrival_time, timezone
+         from public.profiles where user_id = $1::uuid
+       ),
+       answer_rows as (
+         select screen_id, answer, skipped, created_at
+         from public.onboarding_answers where user_id = $1::uuid
+         order by created_at desc limit ${USER_DATA_LIMITS.answers}
+       ),
+       people_rows as (
+         select id, name, descriptor, active, created_at
+         from public.people where user_id = $1::uuid order by active desc, created_at
+       ),
+       memory_rows as (
+         select id, content, verbatim, emotional_weight, use_count, excluded, expires_at,
+                last_used_at, created_at
+         from public.memory_items where user_id = $1::uuid and deleted_at is null
+         order by created_at desc limit ${USER_DATA_LIMITS.memories}
+       ),
+       phrase_rows as (
+         select phrase, use_count from public.exact_phrases
+         where user_id = $1::uuid order by created_at
+       ),
+       never_rows as (
+         select term from public.never_include where user_id = $1::uuid order by created_at
+       ),
+       gratitude_rows as (
+         select id, entry, prompt_shown, entry_date::text as entry_date, created_at
+         from public.gratitude_entries where user_id = $1::uuid
+         order by entry_date desc, created_at desc limit ${USER_DATA_LIMITS.gratitude}
+       ),
+       moment_rows as (
+         select id, type::text as type, status::text as status, title, body, desire_text,
+                duration_ms, favorited_at, created_at
+         from public.moments where user_id = $1::uuid and status <> 'replaced'
+         order by created_at desc limit ${USER_DATA_LIMITS.moments}
+       ),
+       affirmation_rows as (
+         select id, text, kind::text as kind, goal_area, why_line, revealed_at, saved_at, created_at
+         from public.affirmations
+         where user_id = $1::uuid and (revealed_at is not null or saved_at is not null)
+         order by (saved_at is null), coalesce(saved_at, revealed_at) desc
+         limit ${USER_DATA_LIMITS.affirmations}
+       )
+       select
+         (select row_to_json(header_row) from header_row) as header,
+         (select row_to_json(profile_row) from profile_row) as profile,
+         (select coalesce(jsonb_agg(answer_rows order by answer_rows.created_at desc), '[]'::jsonb) from answer_rows) as answers,
+         (select coalesce(jsonb_agg(people_rows order by people_rows.active desc, people_rows.created_at), '[]'::jsonb) from people_rows) as people,
+         (select coalesce(jsonb_agg(memory_rows order by memory_rows.created_at desc), '[]'::jsonb) from memory_rows) as memories,
+         (select coalesce(jsonb_agg(phrase_rows), '[]'::jsonb) from phrase_rows) as phrases,
+         (select coalesce(jsonb_agg(never_rows.term), '[]'::jsonb) from never_rows) as never_include,
+         (select coalesce(jsonb_agg(gratitude_rows order by gratitude_rows.entry_date desc, gratitude_rows.created_at desc), '[]'::jsonb) from gratitude_rows) as gratitude,
+         (select coalesce(jsonb_agg(moment_rows order by moment_rows.created_at desc), '[]'::jsonb) from moment_rows) as moments,
+         (select coalesce(jsonb_agg(affirmation_rows order by (affirmation_rows.saved_at is null), coalesce(affirmation_rows.saved_at, affirmation_rows.revealed_at) desc), '[]'::jsonb) from affirmation_rows) as affirmations`,
+        [id],
+      );
 
-    const answers = await query<UserData['answers'][number]>(
-      `select screen_id, answer, skipped, created_at
-       from public.onboarding_answers where user_id = $1::uuid
-       order by created_at desc limit ${USER_DATA_LIMITS.answers}`,
-      [id],
-    );
+      if (!row?.header) return null;
 
-    const [profile] = await query<NonNullable<UserData['profile']>>(
-      `select name, pronoun, feeling, values, struggle, self_description, dream_home, dream_city,
-              free_text_note, arrival_time::text as arrival_time, timezone
-       from public.profiles where user_id = $1::uuid`,
-      [id],
-    );
-
-    const people = await query<UserData['people'][number]>(
-      `select id, name, descriptor, active, created_at
-       from public.people where user_id = $1::uuid order by active desc, created_at`,
-      [id],
-    );
-
-    const memories = await query<UserData['memories'][number]>(
-      `select id, content, verbatim, emotional_weight, use_count, excluded, expires_at,
-              last_used_at, created_at
-       from public.memory_items where user_id = $1::uuid and deleted_at is null
-       order by created_at desc limit ${USER_DATA_LIMITS.memories}`,
-      [id],
-    );
-
-    const phrases = await query<UserData['phrases'][number]>(
-      `select phrase, use_count from public.exact_phrases
-       where user_id = $1::uuid order by created_at`,
-      [id],
-    );
-
-    const never = await query<{ term: string }>(
-      `select term from public.never_include where user_id = $1::uuid order by created_at`,
-      [id],
-    );
-
-    const gratitude = await query<UserData['gratitude'][number]>(
-      `select id, entry, prompt_shown, entry_date::text as entry_date, created_at
-       from public.gratitude_entries where user_id = $1::uuid
-       order by entry_date desc, created_at desc limit ${USER_DATA_LIMITS.gratitude}`,
-      [id],
-    );
-
-    const moments = await query<UserData['moments'][number]>(
-      `select id, type::text as type, status::text as status, title, body, desire_text,
-              duration_ms, favorited_at, created_at
-       from public.moments where user_id = $1::uuid and status <> 'replaced'
-       order by created_at desc limit ${USER_DATA_LIMITS.moments}`,
-      [id],
-    );
-
-    const affirmations = await query<UserData['affirmations'][number]>(
-      `select id, text, kind::text as kind, goal_area, why_line, revealed_at, saved_at, created_at
-       from public.affirmations
-       where user_id = $1::uuid and (revealed_at is not null or saved_at is not null)
-       order by (saved_at is null), coalesce(saved_at, revealed_at) desc
-       limit ${USER_DATA_LIMITS.affirmations}`,
-      [id],
-    );
-
-    return {
-      timeZone,
-      generatedAt: new Date().toISOString(),
-      header,
-      answers,
-      profile: profile ?? null,
-      people,
-      memories,
-      phrases,
-      neverInclude: never.map((n) => n.term),
-      gratitude,
-      moments,
-      affirmations,
-    };
-  });
+      return {
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        header: {
+          ...row.header,
+          onboarding_completed_at: toIso(row.header.onboarding_completed_at),
+        },
+        answers: (row.answers ?? []).map((a) => ({ ...a, created_at: toIso(a.created_at) })),
+        profile: row.profile ?? null,
+        people: (row.people ?? []).map((p) => ({ ...p, created_at: toIso(p.created_at) })),
+        memories: (row.memories ?? []).map((m) => ({
+          ...m,
+          expires_at: toIso(m.expires_at),
+          last_used_at: toIso(m.last_used_at),
+          created_at: toIso(m.created_at),
+        })),
+        phrases: row.phrases ?? [],
+        neverInclude: row.never_include ?? [],
+        gratitude: (row.gratitude ?? []).map((g) => ({ ...g, created_at: toIso(g.created_at) })),
+        moments: (row.moments ?? []).map((m) => ({
+          ...m,
+          favorited_at: toIso(m.favorited_at),
+          created_at: toIso(m.created_at),
+        })),
+        affirmations: (row.affirmations ?? []).map((a) => ({
+          ...a,
+          revealed_at: toIso(a.revealed_at),
+          saved_at: toIso(a.saved_at),
+          created_at: toIso(a.created_at),
+        })),
+      };
+    }),
+  );
 }

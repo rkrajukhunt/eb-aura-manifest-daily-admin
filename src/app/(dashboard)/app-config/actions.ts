@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 
 import { parseAppConfigForm, PLATFORM_LABELS, type AppConfigField } from '@/lib/app-config';
 import { requireAdmin } from '@/lib/auth';
+import { invalidateQueryCache } from '@/lib/cache';
 import { updateAppConfig } from '@/lib/db';
 import { getAppConfigs } from '@/lib/queries';
 
@@ -48,7 +49,7 @@ export async function saveAppConfig(
 
   let saved;
   try {
-    const configs = await getAppConfigs();
+    const configs = await getAppConfigs({ fresh: true });
     if (!configs) return fail(describeDbError({ code: '42P01' }));
     saved = configs.rows.find((row) => row.platform === formData.get('platform'));
   } catch (error) {
@@ -80,6 +81,7 @@ export async function saveAppConfig(
     `[admin/app-config] ${next.platform}: min ${saved.minVersion} → ${next.minVersion}, ` +
       `latest ${saved.latestVersion} → ${next.latestVersion}`,
   );
+  invalidateQueryCache('app-config');
   revalidatePath('/app-config');
   return {
     status: 'saved',

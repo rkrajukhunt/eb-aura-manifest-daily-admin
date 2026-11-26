@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
@@ -15,7 +16,7 @@ import { createSessionToken, SESSION_COOKIE, verifySessionToken } from './sessio
  * calls `requireAdmin()` itself.
  */
 
-export async function isAdmin(): Promise<boolean> {
+export const isAdmin = cache(async (): Promise<boolean> => {
   const config = authConfig();
   if (!config.ok) return false;
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
@@ -23,7 +24,7 @@ export async function isAdmin(): Promise<boolean> {
     sessionSecret: config.value.ADMIN_SESSION_SECRET,
     password: config.value.ADMIN_PASSWORD,
   });
-}
+});
 
 export async function requireAdmin(): Promise<void> {
   if (!(await isAdmin())) redirect('/login');

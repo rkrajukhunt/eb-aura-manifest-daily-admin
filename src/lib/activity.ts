@@ -77,6 +77,8 @@ export type ActionKey = keyof typeof ACTIONS;
 
 export const ACTION_KEYS = Object.keys(ACTIONS) as ActionKey[];
 
+export const SYSTEM_ACTION_KEYS = ACTION_KEYS.filter((key) => ACTIONS[key].system);
+
 export function isActionKey(value: string): value is ActionKey {
   return Object.hasOwn(ACTIONS, value);
 }

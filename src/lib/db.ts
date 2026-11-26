@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import pg from 'pg';
 
+import { invalidateQueryCache } from './cache';
 import { ConfigError, dbConfig, webDbConfig, type DbConfig } from './env';
 
 /**
@@ -30,6 +31,7 @@ const OID = { timestamptz: 1184, timestamp: 1114, date: 1082, int8: 20 } as cons
 declare global {
   var __auraAdminPool: { pool: pg.Pool; key: string } | undefined;
   var __auraAdminWebPool: { pool: pg.Pool; key: string } | undefined;
+  var __auraAdminTables: Set<string> | undefined;
 }
 
 /** Timestamps cross into React as ISO strings: serialisable and unambiguous. */
@@ -97,13 +99,15 @@ function getPool(): { pool: pg.Pool; config: DbConfig } {
     return { pool: globalThis.__auraAdminPool.pool, config };
   }
   void globalThis.__auraAdminPool?.pool.end().catch(() => undefined);
+  globalThis.__auraAdminTables = new Set();
+  invalidateQueryCache();
 
   const pool = new pg.Pool({
     connectionString: withoutSslParams(config.DATABASE_URL),
     ssl: sslOptions(config),
     // Small on purpose: this shares Supabase's pooler with the backend.
     max: 4,
-    idleTimeoutMillis: 30_000,
+    idleTimeoutMillis: 60_000,
     connectionTimeoutMillis: 10_000,
     application_name: 'aura-admin',
     types,
@@ -131,10 +135,11 @@ export async function readOnly<T>(
   const client = await pool.connect();
   try {
     // REPEATABLE READ: one consistent snapshot, so totals and lists on a page
-    // always agree with each other.
-    await client.query('begin transaction isolation level repeatable read read only');
-    await client.query(`set local statement_timeout = '${STATEMENT_TIMEOUT}'`);
-    await client.query(`set local time zone 'UTC'`);
+    // always agree with each other. Multi-statement simple query batches setup
+    // into a single round-trip.
+    await client.query(
+      `begin transaction isolation level repeatable read read only; set local statement_timeout = '${STATEMENT_TIMEOUT}'; set local time zone 'UTC'`,
+    );
 
     const query: Query = async <R extends pg.QueryResultRow>(
       text: string,
@@ -172,12 +177,16 @@ function getWebPool(): pg.Pool | null {
   const key = `${url}|${caPath ?? ''}`;
   if (globalThis.__auraAdminWebPool?.key === key) return globalThis.__auraAdminWebPool.pool;
   void globalThis.__auraAdminWebPool?.pool.end().catch(() => undefined);
+  for (const k of globalThis.__auraAdminTables ?? []) {
+    if (k.startsWith('web:')) globalThis.__auraAdminTables?.delete(k);
+  }
+  invalidateQueryCache('web-support:');
 
   const pool = new pg.Pool({
     connectionString: withoutSslParams(url),
     ssl: sslFor(url, caPath),
     max: 2,
-    idleTimeoutMillis: 30_000,
+    idleTimeoutMillis: 60_000,
     connectionTimeoutMillis: 10_000,
     application_name: 'aura-admin-web',
     types,
@@ -198,9 +207,9 @@ export async function readOnlyWeb<T>(
   const timeZone = db.ok ? db.value.ADMIN_TIMEZONE : 'UTC';
   const client = await pool.connect();
   try {
-    await client.query('begin transaction isolation level repeatable read read only');
-    await client.query(`set local statement_timeout = '${STATEMENT_TIMEOUT}'`);
-    await client.query(`set local time zone 'UTC'`);
+    await client.query(
+      `begin transaction isolation level repeatable read read only; set local statement_timeout = '${STATEMENT_TIMEOUT}'; set local time zone 'UTC'`,
+    );
     const query: Query = async <R extends pg.QueryResultRow>(
       text: string,
       values: readonly unknown[] = [],
@@ -214,6 +223,28 @@ export async function readOnlyWeb<T>(
   } finally {
     client.release();
   }
+}
+
+/**
+ * Checks whether an optional migration table exists, caching positive hits per
+ * database scope so subsequent page loads skip the extra round-trip.
+ */
+export async function tableExists(
+  query: Query,
+  regclassName: string,
+  scope: 'app' | 'web' = 'app',
+): Promise<boolean> {
+  const cacheKey = `${scope}:${regclassName}`;
+  const cache = (globalThis.__auraAdminTables ??= new Set());
+  if (cache.has(cacheKey)) return true;
+  const [row] = await query<{ ok: boolean }>(`select to_regclass($1) is not null as ok`, [
+    regclassName,
+  ]);
+  if (row?.ok) {
+    cache.add(cacheKey);
+    return true;
+  }
+  return false;
 }
 
 export interface AppConfigUpdate {

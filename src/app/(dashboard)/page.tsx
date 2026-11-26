@@ -16,9 +16,8 @@ import {
 import { actionInfo } from '@/lib/activity';
 import { requireAdmin } from '@/lib/auth';
 import { formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
-import { parseUserListParams } from '@/lib/params';
 import { PLAN_STATUSES } from '@/lib/plan';
-import { getOverview, listUsers } from '@/lib/queries';
+import { getOverview } from '@/lib/queries';
 
 export const metadata: Metadata = { title: 'Overview' };
 
@@ -50,11 +49,8 @@ function dayLabel(day: string, style: 'short' | 'long'): string {
 
 export default async function OverviewPage() {
   await requireAdmin();
-  const [overview, recentUsers] = await Promise.all([
-    getOverview(),
-    listUsers({ ...parseUserListParams({}), active: '24h' }),
-  ]);
-  const { totals, timeZone } = overview;
+  const overview = await getOverview();
+  const { totals, timeZone, recentUsers } = overview;
   const now = Date.parse(overview.generatedAt);
 
   const rowCount = (plan: string) => overview.plans.find((p) => p.plan === plan)?.users ?? 0;

@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 
-import { NavLinks } from '@/components/client';
+import { NavigationProgress, NavLinks } from '@/components/client';
 import { requireAdmin } from '@/lib/auth';
 import { dbConfig } from '@/lib/env';
 
@@ -32,6 +32,9 @@ export default async function DashboardLayout({ children }: { children: ReactNod
 
   return (
     <div className="shell">
+      <Suspense fallback={null}>
+        <NavigationProgress routes={LINKS.map((l) => l.href)} />
+      </Suspense>
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-orb" aria-hidden />
