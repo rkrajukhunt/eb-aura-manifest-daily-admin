@@ -22,6 +22,8 @@ describe('parseUserListParams', () => {
       plan: 'all',
       onboarding: 'all',
       sort: 'last_active',
+      platform: 'all',
+      appBelow: null,
       page: 1,
     });
   });
@@ -33,6 +35,8 @@ describe('parseUserListParams', () => {
       plan: 'trial',
       onboarding: 'incomplete',
       sort: 'newest',
+      platform: 'android',
+      below: 'v1.0.5',
       page: '3',
     });
     assert.deepEqual(p, {
@@ -41,6 +45,8 @@ describe('parseUserListParams', () => {
       plan: 'trial',
       onboarding: 'incomplete',
       sort: 'newest',
+      platform: 'android',
+      appBelow: '1.0.5',
       page: 3,
     });
   });
@@ -56,6 +62,9 @@ describe('parseUserListParams', () => {
     assert.equal(p.plan, 'all');
     assert.equal(p.sort, 'last_active');
     assert.equal(p.page, 1);
+    assert.equal(parseUserListParams({ platform: 'web' }).platform, 'all');
+    assert.equal(parseUserListParams({ below: "1.0'; --" }).appBelow, null);
+    assert.equal(parseUserListParams({ below: '1.0.5.6.7' }).appBelow, null);
     assert.equal(parseUserListParams({ page: '1e9' }).page, 1);
     assert.equal(parseUserListParams({ page: '2.5' }).page, 1);
   });

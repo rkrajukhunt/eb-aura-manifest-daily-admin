@@ -16,6 +16,7 @@ import {
   Time,
 } from '@/components/ui';
 import { requireAdmin } from '@/lib/auth';
+import { appVersionLabel, deviceLabel, platformLabel, pushPermissionLabel } from '@/lib/devices';
 import {
   deviceFromUserAgent,
   formatDate,
@@ -97,6 +98,8 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
 
   const { profile, subscription, counts, timeZone } = user;
   const now = Date.parse(user.generatedAt);
+  // Her most recently seen install: shown next to failed or stuck jobs (#30).
+  const latestDevice = user.devices?.[0] ?? null;
   const displayName = profile.name?.trim() || profile.email || 'No name';
 
   return (
@@ -371,7 +374,73 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
             />
           </Card>
 
-          <Card title="Signed-in devices" description="Current Supabase sessions" flush>
+          <Card
+            title="Devices"
+            description="Each install of the app, as the app last reported it (#29)"
+            flush
+          >
+            {user.devices === null ? (
+              <EmptyState title="Device info isn't recorded on this database yet">
+                The device-info migration hasn't been applied here.
+              </EmptyState>
+            ) : user.devices.length === 0 ? (
+              <EmptyState title="No device info yet">
+                The app records it on its next launch, once she has a build that includes device
+                info.
+              </EmptyState>
+            ) : (
+              <ul className="list">
+                {user.devices.map((device) => (
+                  <li key={device.install_id} className="list-row">
+                    <span>
+                      <strong>{deviceLabel(device)}</strong>{' '}
+                      {device.signed_out_at ? (
+                        <Badge
+                          tone="neutral"
+                          title={formatDateTime(device.signed_out_at, timeZone)}
+                        >
+                          signed out
+                        </Badge>
+                      ) : null}
+                      {!device.usage_sharing ? (
+                        <Badge
+                          tone="neutral"
+                          title="Share usage data is off: model, OS and locale are not kept"
+                        >
+                          sharing off
+                        </Badge>
+                      ) : null}
+                      <span className="muted small block">
+                        {[
+                          platformLabel(device.platform),
+                          device.device_type,
+                          `app ${appVersionLabel(device.app_version, device.app_build)}`,
+                          device.locale,
+                          device.timezone,
+                          `push: ${pushPermissionLabel(device.push_permission).toLowerCase()}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                      <span className="muted small block">
+                        app first opened {formatDate(device.install_first_seen_at, timeZone)} ·
+                        signed in since {formatDate(device.first_seen_at, timeZone)}
+                        {device.other_accounts > 0
+                          ? ` · ${formatNumber(device.other_accounts)} other account${device.other_accounts === 1 ? '' : 's'} on this install`
+                          : ''}{' '}
+                        · install <span className="mono">{device.install_id.slice(0, 8)}</span>
+                      </span>
+                    </span>
+                    <span className="list-meta muted">
+                      seen <Time iso={device.last_seen_at} timeZone={timeZone} now={now} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card title="Sign-in sessions" description="Current Supabase sessions" flush>
             {user.sessions.length === 0 ? (
               <EmptyState title="No active sessions">Signed out on every device.</EmptyState>
             ) : (
@@ -393,7 +462,15 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
             )}
           </Card>
 
-          <Card title="Recent generation jobs" description="Latest 20, cron-made included" flush>
+          <Card
+            title="Recent generation jobs"
+            description={
+              latestDevice
+                ? `Latest 20, cron-made included · on ${deviceLabel(latestDevice)}, app ${appVersionLabel(latestDevice.app_version, latestDevice.app_build)}`
+                : 'Latest 20, cron-made included'
+            }
+            flush
+          >
             {user.jobs.length === 0 ? (
               <EmptyState title="No jobs" />
             ) : (

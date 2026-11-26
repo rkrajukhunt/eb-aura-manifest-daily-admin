@@ -17,7 +17,8 @@ import { actionInfo } from '@/lib/activity';
 import { requireAdmin } from '@/lib/auth';
 import { formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
 import { PLAN_STATUSES } from '@/lib/plan';
-import { getOverview } from '@/lib/queries';
+import { platformLabel } from '@/lib/devices';
+import { getDeviceBreakdown, getOverview, type DeviceBreakdown } from '@/lib/queries';
 
 export const metadata: Metadata = { title: 'Overview' };
 
@@ -49,7 +50,7 @@ function dayLabel(day: string, style: 'short' | 'long'): string {
 
 export default async function OverviewPage() {
   await requireAdmin();
-  const overview = await getOverview();
+  const [overview, devices] = await Promise.all([getOverview(), getDeviceBreakdown()]);
   const { totals, timeZone, recentUsers } = overview;
   const now = Date.parse(overview.generatedAt);
 
@@ -343,6 +344,8 @@ export default async function OverviewPage() {
         </div>
       </div>
 
+      <DevicesCard devices={devices} />
+
       <p className="footnote">
         “Active” means the person did something in the app: opened it (session refresh), signed in,
         revealed or saved an affirmation, wrote a gratitude entry, requested a letter or manifest,
@@ -350,5 +353,76 @@ export default async function OverviewPage() {
         on this dashboard shows what anyone wrote.
       </p>
     </>
+  );
+}
+
+/**
+ * Platform, app build and OS of each user's latest install (#30), so we can see
+ * how many are still on an old build before raising the minimum version.
+ */
+function DevicesCard({ devices }: { devices: DeviceBreakdown | null }) {
+  const description = devices
+    ? `${formatNumber(devices.users)} signed-in users in the last ${devices.windowDays} days, by their latest install · ${formatNumber(devices.installs)} installs opened, ${formatNumber(devices.installsNeverSignedIn)} never signed in`
+    : 'Not recorded on this database yet';
+  return (
+    <Card
+      title="Devices"
+      description={description}
+      action={
+        <Link href="/users?sort=app_version" className="link small">
+          Oldest builds →
+        </Link>
+      }
+    >
+      {!devices ? (
+        <EmptyState title="No device data">
+          The device-info migration hasn&apos;t been applied to this database.
+        </EmptyState>
+      ) : devices.users === 0 ? (
+        <EmptyState title="No device data yet">
+          Builds that record device info fill this in as people open the app.
+        </EmptyState>
+      ) : (
+        <div className="grid grid-3">
+          <div>
+            <p className="field-label">Platform</p>
+            <BarList
+              unit={['user', 'users']}
+              data={devices.platforms.map((row) => ({
+                key: row.value ?? 'unknown',
+                label: (
+                  <Link href={`/users?platform=${row.value ?? ''}`} className="link">
+                    {platformLabel(row.value)}
+                  </Link>
+                ),
+                value: row.users,
+              }))}
+            />
+          </div>
+          <div>
+            <p className="field-label">App version (build)</p>
+            <BarList
+              unit={['user', 'users']}
+              data={devices.appVersions.map((row) => ({
+                key: row.value ?? 'unknown',
+                label: row.value ?? 'Unknown',
+                value: row.users,
+              }))}
+            />
+          </div>
+          <div>
+            <p className="field-label">OS version</p>
+            <BarList
+              unit={['user', 'users']}
+              data={devices.osVersions.map((row) => ({
+                key: row.value ?? 'unknown',
+                label: row.value ?? 'Unknown',
+                value: row.users,
+              }))}
+            />
+          </div>
+        </div>
+      )}
+    </Card>
   );
 }

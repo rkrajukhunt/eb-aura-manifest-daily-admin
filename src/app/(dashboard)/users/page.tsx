@@ -14,6 +14,7 @@ import {
   UserCell,
 } from '@/components/ui';
 import { requireAdmin } from '@/lib/auth';
+import { appVersionLabel, DEVICE_PLATFORMS, PLATFORM_LABELS, platformLabel } from '@/lib/devices';
 import { formatDate, formatNumber } from '@/lib/format';
 import {
   ACTIVE_WINDOW_LABELS,
@@ -41,13 +42,24 @@ const QUICK_FILTERS: {
   label: string;
   changes: Partial<Record<keyof UserListParams, string | undefined>>;
 }[] = [
-  { label: 'Everyone', changes: { active: undefined, plan: undefined, onboarding: undefined } },
+  {
+    label: 'Everyone',
+    changes: {
+      active: undefined,
+      plan: undefined,
+      onboarding: undefined,
+      platform: undefined,
+      appBelow: undefined,
+    },
+  },
   { label: 'Active · 24h', changes: { active: '24h' } },
   { label: 'Active · 7d', changes: { active: '7d' } },
   { label: 'Inactive 30d+', changes: { active: 'dormant' } },
   { label: 'Premium', changes: { plan: 'premium' } },
   { label: 'Trial', changes: { plan: 'trial' } },
   { label: 'Onboarding incomplete', changes: { onboarding: 'incomplete' } },
+  { label: 'iOS', changes: { platform: 'ios' } },
+  { label: 'Android', changes: { platform: 'android' } },
 ];
 
 function urlParams(params: UserListParams) {
@@ -57,6 +69,8 @@ function urlParams(params: UserListParams) {
     plan: params.plan === 'all' ? undefined : params.plan,
     onboarding: params.onboarding === 'all' ? undefined : params.onboarding,
     sort: params.sort === 'last_active' ? undefined : params.sort,
+    platform: params.platform === 'all' ? undefined : params.platform,
+    below: params.appBelow ?? undefined,
   };
 }
 
@@ -71,7 +85,12 @@ export default async function UsersPage({
   const now = Date.parse(list.generatedAt);
   const current = urlParams(params);
   const filtered = Boolean(
-    params.q || params.active !== 'all' || params.plan !== 'all' || params.onboarding !== 'all',
+    params.q ||
+    params.active !== 'all' ||
+    params.plan !== 'all' ||
+    params.onboarding !== 'all' ||
+    params.platform !== 'all' ||
+    params.appBelow,
   );
 
   return (
@@ -87,11 +106,20 @@ export default async function UsersPage({
 
       <nav className="chips" aria-label="Quick filters">
         {QUICK_FILTERS.map((filter) => {
-          const target = { ...current, ...filter.changes };
+          const { appBelow, ...changes } = filter.changes;
+          const target = {
+            ...current,
+            ...changes,
+            ...('appBelow' in filter.changes ? { below: appBelow } : {}),
+          };
           const active =
             filter.label === 'Everyone'
-              ? !current.active && !current.plan && !current.onboarding
-              : Object.entries(filter.changes).every(
+              ? !current.active &&
+                !current.plan &&
+                !current.onboarding &&
+                !current.platform &&
+                !current.below
+              : Object.entries(changes).every(
                   ([key, value]) => current[key as keyof typeof current] === value,
                 );
           return (
@@ -150,6 +178,30 @@ export default async function UsersPage({
             </select>
           </label>
           <label className="field">
+            <span className="field-label">Platform</span>
+            <select className="input" name="platform" defaultValue={params.platform}>
+              <option value="all">Any</option>
+              {DEVICE_PLATFORMS.map((platform) => (
+                <option key={platform} value={platform}>
+                  {PLATFORM_LABELS[platform]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">App below</span>
+            <input
+              className="input"
+              type="text"
+              name="below"
+              defaultValue={params.appBelow ?? ''}
+              placeholder="e.g. 1.0.5"
+              inputMode="decimal"
+              autoComplete="off"
+              size={8}
+            />
+          </label>
+          <label className="field">
             <span className="field-label">Sort</span>
             <select className="input" name="sort" defaultValue={params.sort}>
               {USER_SORTS.map((sort) => (
@@ -191,6 +243,7 @@ export default async function UsersPage({
                   <th scope="col">Last action</th>
                   <th scope="col">Plan</th>
                   <th scope="col">Onboarding</th>
+                  <th scope="col">Device</th>
                   <th scope="col">Signed up</th>
                   <th scope="col">Sign-in</th>
                 </tr>
@@ -230,6 +283,18 @@ export default async function UsersPage({
                         <Badge tone="success">Done</Badge>
                       ) : (
                         <Badge tone="neutral">In progress</Badge>
+                      )}
+                    </td>
+                    <td className="nowrap">
+                      {user.device_platform ? (
+                        <span title={user.device_model ?? undefined}>
+                          {platformLabel(user.device_platform)}
+                          <span className="muted small block">
+                            {appVersionLabel(user.app_version, user.app_build)}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="muted">—</span>
                       )}
                     </td>
                     <td className="nowrap muted">{formatDate(user.created_at, list.timeZone)}</td>

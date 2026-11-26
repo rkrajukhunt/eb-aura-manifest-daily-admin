@@ -1,4 +1,5 @@
 import { isActionKey, type ActionKey } from './activity.ts';
+import { DEVICE_PLATFORMS, normalizeVersion, type DevicePlatform } from './devices.ts';
 import { PLAN_STATUSES, type PlanStatus } from './plan.ts';
 
 /**
@@ -43,7 +44,7 @@ export const ACTIVE_WINDOW_LABELS: Record<ActiveWindow, string> = {
 export const ONBOARDING_FILTERS = ['all', 'complete', 'incomplete'] as const;
 export type OnboardingFilter = (typeof ONBOARDING_FILTERS)[number];
 
-export const USER_SORTS = ['last_active', 'newest', 'oldest', 'name'] as const;
+export const USER_SORTS = ['last_active', 'newest', 'oldest', 'name', 'app_version'] as const;
 export type UserSort = (typeof USER_SORTS)[number];
 
 export const USER_SORT_LABELS: Record<UserSort, string> = {
@@ -51,6 +52,7 @@ export const USER_SORT_LABELS: Record<UserSort, string> = {
   newest: 'Newest sign-ups',
   oldest: 'Oldest sign-ups',
   name: 'Name (A–Z)',
+  app_version: 'App version (oldest first)',
 };
 
 export interface UserListParams {
@@ -59,6 +61,10 @@ export interface UserListParams {
   plan: PlanStatus | 'all';
   onboarding: OnboardingFilter;
   sort: UserSort;
+  /** Platform of her most recent device (#30). */
+  platform: DevicePlatform | 'all';
+  /** Only users whose latest app version is below this one, e.g. "1.0.5" (#30). */
+  appBelow: string | null;
   page: number;
 }
 
@@ -69,6 +75,8 @@ export function parseUserListParams(raw: RawSearchParams): UserListParams {
     plan: oneOf(first(raw.plan), ['all', ...PLAN_STATUSES] as const, 'all'),
     onboarding: oneOf(first(raw.onboarding), ONBOARDING_FILTERS, 'all'),
     sort: oneOf(first(raw.sort), USER_SORTS, 'last_active'),
+    platform: oneOf(first(raw.platform), ['all', ...DEVICE_PLATFORMS] as const, 'all'),
+    appBelow: normalizeVersion(first(raw.below)),
     page: pageNumber(first(raw.page)),
   };
 }

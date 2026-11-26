@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import {
+  appVersionLabel,
+  compareVersions,
+  deviceLabel,
+  normalizeVersion,
+  platformLabel,
+  pushPermissionLabel,
+} from './devices.ts';
+
+describe('normalizeVersion', () => {
+  it('accepts dotted numbers, with or without a leading v', () => {
+    assert.equal(normalizeVersion('1.0.5'), '1.0.5');
+    assert.equal(normalizeVersion(' v2.1 '), '2.1');
+    assert.equal(normalizeVersion('3'), '3');
+  });
+
+  it('refuses anything else, so nothing odd reaches a query', () => {
+    for (const bad of ['', '1.0.5-beta', "1'; drop", '1..2', '1.2.3.4.5', null, undefined]) {
+      assert.equal(normalizeVersion(bad), null);
+    }
+  });
+});
+
+describe('compareVersions', () => {
+  it('compares part by part, numerically', () => {
+    assert.equal(compareVersions('1.0.10', '1.0.9'), 1);
+    assert.equal(compareVersions('1.0.4', '1.0.5'), -1);
+    assert.equal(compareVersions('2.0', '1.9.9'), 1);
+  });
+
+  it('treats missing parts as zero', () => {
+    assert.equal(compareVersions('1.2', '1.2.0'), 0);
+  });
+});
+
+describe('labels', () => {
+  it('names the device and its OS', () => {
+    assert.equal(
+      deviceLabel({
+        platform: 'ios',
+        device_model: 'iPhone 13',
+        os_name: 'iOS',
+        os_version: '18.1',
+      }),
+      'iPhone 13 · iOS 18.1',
+    );
+    assert.equal(
+      deviceLabel({ platform: 'android', device_model: null, os_name: null, os_version: null }),
+      'Android',
+    );
+    assert.equal(
+      deviceLabel({
+        platform: 'android',
+        device_model: 'moto g84 5G',
+        os_name: null,
+        os_version: '14',
+      }),
+      'moto g84 5G · Android 14',
+    );
+  });
+
+  it('shows the app build next to the version', () => {
+    assert.equal(appVersionLabel('1.0.5', '42'), '1.0.5 (42)');
+    assert.equal(appVersionLabel('1.0.5', null), '1.0.5');
+    assert.equal(appVersionLabel(null, null), '—');
+  });
+
+  it('labels platforms and push permission, with a dash for the unknown', () => {
+    assert.equal(platformLabel('ios'), 'iOS');
+    assert.equal(platformLabel('web'), '—');
+    assert.equal(pushPermissionLabel('undetermined'), 'Not asked yet');
+    assert.equal(pushPermissionLabel(null), '—');
+  });
+});

@@ -3,6 +3,7 @@ import 'server-only';
 import { activityUnionSql, SYSTEM_ACTION_KEYS } from './activity';
 import type { AppConfigRow, Platform } from './app-config';
 import { cachedQuery, hasCachedQuery } from './cache';
+import { versionArraySql } from './devices';
 import { readOnly, readOnlyWeb, tableExists } from './db';
 import {
   isUuid,
@@ -443,6 +444,11 @@ export interface UserRow {
   last_active_at: string | null;
   last_action: string | null;
   last_action_detail: string | null;
+  /** Her most recently seen install (#30); null before the app recorded one. */
+  device_platform: string | null;
+  device_model: string | null;
+  app_version: string | null;
+  app_build: string | null;
 }
 
 export interface UserList {
@@ -470,24 +476,48 @@ function lastEventCte(options?: { userParam?: number; sinceParam?: number }): st
 )`;
 }
 
-const USER_ROWS_CTE = `user_rows as (
+/**
+ * Her latest install's platform, model and app build (#30). Without the
+ * `user_devices` table (a database the #29 migration has not reached) the same
+ * columns are null, so filters simply match nobody instead of failing.
+ */
+function userRowsCte(withDevices: boolean): string {
+  const deviceColumns = withDevices
+    ? 'dev.platform as device_platform, dev.device_model, dev.app_version, dev.app_build'
+    : 'null::text as device_platform, null::text as device_model, null::text as app_version, null::text as app_build';
+  const deviceJoin = withDevices
+    ? `left join lateral (
+    select i.platform, i.device_model, i.app_version, i.app_build
+    from public.user_devices ud
+    join public.app_installs i on i.install_id = ud.install_id
+    where ud.user_id = u.id
+    order by ud.last_seen_at desc
+    limit 1
+  ) dev on true`
+    : '';
+  return `user_rows as (
   select u.id, u.email::text as email, p.name, u.created_at, u.last_sign_in_at,
          u.raw_app_meta_data ->> 'provider' as provider,
          coalesce(u.is_anonymous, false) as is_anonymous,
          p.onboarding_completed_at, p.timezone,
          ${PLAN_SQL} as plan, s.will_renew, s.product_id,
-         le.at as last_active_at, le.action as last_action, le.detail as last_action_detail
+         le.at as last_active_at, le.action as last_action, le.detail as last_action_detail,
+         ${deviceColumns}
   from auth.users u
   left join public.profiles p on p.user_id = u.id
   left join public.subscription_state s on s.user_id = u.id
   left join last_event le on le.user_id = u.id
+  ${deviceJoin}
 )`;
+}
 
 const SORT_SQL: Record<UserListParams['sort'], string> = {
   last_active: 'r.last_active_at desc nulls last, r.created_at desc',
   newest: 'r.created_at desc',
   oldest: 'r.created_at asc',
   name: `lower(coalesce(nullif(r.name, ''), r.email)) asc nulls last, r.created_at desc`,
+  // Oldest builds first: who is still on a version we want to retire (#30).
+  app_version: `(r.app_version is null), ${versionArraySql('r.app_version')} asc, r.last_active_at desc nulls last`,
 };
 
 const ACTIVE_SQL: Record<Exclude<UserListParams['active'], 'all'>, string> = {
@@ -525,14 +555,22 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
     if (params.plan !== 'all') conditions.push(`r.plan = ${bind(params.plan)}`);
     if (params.onboarding === 'complete') conditions.push('r.onboarding_completed_at is not null');
     if (params.onboarding === 'incomplete') conditions.push('r.onboarding_completed_at is null');
+    if (params.platform !== 'all') conditions.push(`r.device_platform = ${bind(params.platform)}`);
+    if (params.appBelow) {
+      const below = bind(params.appBelow);
+      conditions.push(
+        `(r.app_version is not null and ${versionArraySql('r.app_version')} < ${versionArraySql(`${below}::text`)})`,
+      );
+    }
 
     const limit = bind(PAGE_SIZE);
     const offset = bind((params.page - 1) * PAGE_SIZE);
     const cte = lastEventCte(sinceParam === undefined ? undefined : { sinceParam });
 
     return readOnly(async (query, { timeZone }) => {
+      const userRows = userRowsCte(await tableExists(query, 'public.app_installs'));
       const rows = await query<UserRow & { total: number }>(
-        `with ${cte}, ${USER_ROWS_CTE}
+        `with ${cte}, ${userRows}
        select r.*, count(*) over ()::int as total
        from user_rows r
        ${conditions.length ? `where ${conditions.join(' and ')}` : ''}
@@ -544,7 +582,7 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
       let total = rows[0]?.total ?? 0;
       if (rows.length === 0 && params.page > 1) {
         const [count] = await query<{ total: number }>(
-          `with ${cte}, ${USER_ROWS_CTE}
+          `with ${cte}, ${userRows}
          select count(*)::int as total from user_rows r
          ${conditions.length ? `where ${conditions.join(' and ')}` : ''}`,
           values.slice(0, -2),
@@ -645,10 +683,37 @@ export interface TimelineEvent {
   detail: string | null;
 }
 
+/** One install of the app on one device (#29, #30). Device facts only. */
+export interface DeviceRow {
+  install_id: string;
+  platform: string;
+  device_model: string | null;
+  device_type: string | null;
+  manufacturer: string | null;
+  os_name: string | null;
+  os_version: string | null;
+  app_version: string | null;
+  app_build: string | null;
+  locale: string | null;
+  timezone: string | null;
+  push_permission: string | null;
+  usage_sharing: boolean;
+  /** When the app was first opened on this install, possibly before she signed up. */
+  install_first_seen_at: string;
+  /** When she first / last used this install signed in. */
+  first_seen_at: string;
+  last_seen_at: string;
+  signed_out_at: string | null;
+  /** Other accounts that have signed in on this install (a shared or handed-down phone). */
+  other_accounts: number;
+}
+
 export interface UserDetail {
   timeZone: string;
   generatedAt: string;
   profile: UserProfile;
+  /** Every install, most recently seen first. Null when the table doesn't exist yet. */
+  devices: DeviceRow[] | null;
   subscription: SubscriptionDetail | null;
   counts: UserCounts;
   sessions: SessionInfo[];
@@ -841,16 +906,138 @@ export async function getUser(id: string): Promise<UserDetail | null> {
         at: toIso(event.at),
       }));
 
+      const devices = (await tableExists(query, 'public.app_installs'))
+        ? (
+            await query<DeviceRow>(
+              `select i.install_id::text as install_id, i.platform, i.device_model, i.device_type,
+                      i.manufacturer, i.os_name, i.os_version, i.app_version, i.app_build,
+                      i.locale, i.timezone, i.push_permission, i.usage_sharing,
+                      i.first_seen_at as install_first_seen_at,
+                      ud.first_seen_at, ud.last_seen_at, ud.signed_out_at,
+                      (select count(*)::int from public.user_devices o
+                        where o.install_id = i.install_id and o.user_id <> ud.user_id) as other_accounts
+                 from public.user_devices ud
+                 join public.app_installs i on i.install_id = ud.install_id
+                where ud.user_id = $1::uuid
+                order by ud.last_seen_at desc
+                limit 20`,
+              [id],
+            )
+          ).map((device) => ({
+            ...device,
+            install_first_seen_at: toIso(device.install_first_seen_at),
+            first_seen_at: toIso(device.first_seen_at),
+            last_seen_at: toIso(device.last_seen_at),
+            signed_out_at: toIso(device.signed_out_at),
+          }))
+        : null;
+
       return {
         timeZone,
         generatedAt: new Date().toISOString(),
         profile,
+        devices,
         subscription,
         counts: row.counts ?? emptyCounts(),
         sessions,
         jobs,
         prefs: row.prefs ?? null,
         timeline,
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Device breakdown (#30)
+// ---------------------------------------------------------------------------
+
+export interface BreakdownRow {
+  value: string | null;
+  users: number;
+}
+
+export interface DeviceBreakdown {
+  /** Users whose latest install was seen in the window. */
+  users: number;
+  /** Installs opened in the window, signed in or not. */
+  installs: number;
+  /** Of those, installs no account has ever signed in on (opened, never signed up). */
+  installsNeverSignedIn: number;
+  windowDays: number;
+  platforms: BreakdownRow[];
+  osVersions: BreakdownRow[];
+  appVersions: BreakdownRow[];
+}
+
+const BREAKDOWN_WINDOW_DAYS = 30;
+
+/**
+ * Active users by platform, OS version and app build, from each user's most
+ * recently seen install in the last 30 days. Answers "how many are still on an
+ * old build?" before the minimum version is raised on the App versions page.
+ * Null when the `user_devices` table doesn't exist yet.
+ */
+export async function getDeviceBreakdown(): Promise<DeviceBreakdown | null> {
+  return cachedQuery('device-breakdown', () =>
+    readOnly(async (query) => {
+      if (!(await tableExists(query, 'public.app_installs'))) return null;
+
+      const [row] = await query<{
+        users: number;
+        installs: number;
+        installs_never_signed_in: number;
+        platforms: BreakdownRow[];
+        os_versions: BreakdownRow[];
+        app_versions: BreakdownRow[];
+      }>(
+        `with latest as (
+           select distinct on (ud.user_id) ud.user_id, i.platform, i.os_name, i.os_version,
+                  i.app_version, i.app_build
+             from public.user_devices ud
+             join public.app_installs i on i.install_id = ud.install_id
+             join auth.users u on u.id = ud.user_id
+            where ud.last_seen_at >= now() - make_interval(days => $1::int)
+            order by ud.user_id, ud.last_seen_at desc
+         ),
+         recent_installs as (
+           select i.install_id,
+                  not exists (select 1 from public.user_devices ud where ud.install_id = i.install_id) as never_signed_in
+             from public.app_installs i
+            where i.last_seen_at >= now() - make_interval(days => $1::int)
+         ),
+         platforms as (
+           select platform as value, count(*)::int as users from latest group by 1
+         ),
+         os_versions as (
+           select concat_ws(' ', coalesce(os_name, case platform when 'ios' then 'iOS' else 'Android' end), os_version) as value,
+                  count(*)::int as users
+             from latest where os_version is not null group by 1
+         ),
+         app_versions as (
+           select case when app_build is null then app_version else app_version || ' (' || app_build || ')' end as value,
+                  min(${versionArraySql('app_version')}) as sort_key,
+                  count(*)::int as users
+             from latest group by 1
+         )
+         select (select count(*)::int from latest) as users,
+                (select count(*)::int from recent_installs) as installs,
+                (select count(*)::int from recent_installs where never_signed_in) as installs_never_signed_in,
+                (select coalesce(jsonb_agg(jsonb_build_object('value', value, 'users', users) order by users desc), '[]'::jsonb) from platforms) as platforms,
+                (select coalesce(jsonb_agg(jsonb_build_object('value', value, 'users', users) order by users desc, value), '[]'::jsonb)
+                   from (select * from os_versions order by users desc, value limit 8) o) as os_versions,
+                (select coalesce(jsonb_agg(jsonb_build_object('value', value, 'users', users) order by sort_key desc, value desc), '[]'::jsonb) from app_versions) as app_versions`,
+        [BREAKDOWN_WINDOW_DAYS],
+      );
+
+      return {
+        users: row?.users ?? 0,
+        installs: row?.installs ?? 0,
+        installsNeverSignedIn: row?.installs_never_signed_in ?? 0,
+        windowDays: BREAKDOWN_WINDOW_DAYS,
+        platforms: row?.platforms ?? [],
+        osVersions: row?.os_versions ?? [],
+        appVersions: row?.app_versions ?? [],
       };
     }),
   );

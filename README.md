@@ -130,6 +130,16 @@ create policy app_config_admin_select on public.app_config for select to aura_ad
 create policy app_config_admin_update on public.app_config for update to aura_admin_ro using (true) with check (true);
 ```
 
+**Devices with this role (#30).** The device-info migration (`20261127000000_user_devices`) gives `aura_admin_ro` `select` on `app_installs` (one row per install, from the first launch) and `user_devices` (which accounts used which install), with read policies, if the role exists when it runs. If you create the role later, run:
+
+```sql
+grant select on public.app_installs, public.user_devices to aura_admin_ro;
+create policy app_installs_admin_select on public.app_installs for select to aura_admin_ro using (true);
+create policy user_devices_admin_select on public.user_devices for select to aura_admin_ro using (true);
+```
+
+Until the migration reaches a database, the Devices card, the users list's device column and its platform / app-version filters show an empty state instead of failing.
+
 The save opens its transaction with `BEGIN READ WRITE`, which overrides the role's read-only default for that one statement. Every other page stays read-only.
 
 ### Website inbox (Support → Website)
