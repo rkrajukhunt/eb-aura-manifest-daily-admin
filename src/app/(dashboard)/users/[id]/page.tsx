@@ -259,6 +259,18 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
               <KeyValues
                 items={[
                   { label: 'Status', value: <PlanBadge plan={profile.plan} /> },
+                  {
+                    label: 'Store',
+                    value: subscription.is_sandbox
+                      ? 'Sandbox — a test purchase (App Review, TestFlight or a Play tester); no money changed hands'
+                      : 'Production',
+                  },
+                  {
+                    label: 'Internal',
+                    value: subscription.is_internal
+                      ? (subscription.internal_note ?? 'Yes — not a customer')
+                      : null,
+                  },
                   { label: 'Product', value: subscription.product_id },
                   { label: 'Period', value: subscription.period_type },
                   {

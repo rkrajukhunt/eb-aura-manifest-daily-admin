@@ -471,6 +471,11 @@ export interface SubscriptionDetail {
   last_event_at: string | null;
   rc_app_user_id: string | null;
   updated_at: string;
+  /** A store sandbox / test purchase (#14). */
+  is_sandbox: boolean;
+  /** Why this account is in `internal_accounts`, if it is (#14). */
+  internal_note: string | null;
+  is_internal: boolean;
 }
 
 export interface UserCounts {
@@ -584,7 +589,10 @@ export async function getUser(id: string): Promise<UserDetail | null> {
 
     const [subscription] = await query<SubscriptionDetail>(
       `select entitlement::text as entitlement, product_id, period_type::text as period_type,
-              expires_at, will_renew, lapsed_at, last_event, last_event_at, rc_app_user_id, updated_at
+              expires_at, will_renew, lapsed_at, last_event, last_event_at, rc_app_user_id, updated_at,
+              is_sandbox,
+              exists (select 1 from public.internal_accounts ia where ia.user_id = $1::uuid) as is_internal,
+              (select ia.note from public.internal_accounts ia where ia.user_id = $1::uuid) as internal_note
        from public.subscription_state where user_id = $1::uuid`,
       [id],
     );

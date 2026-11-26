@@ -999,6 +999,13 @@ a.user-cell:hover .user-name {
   background: var(--bone-deep);
   color: var(--ink-muted);
 }
+.badge-plan-test {
+  /* Dashed: not a customer plan (#14). 1px border, 1px less padding = same size. */
+  padding: 0 7px;
+  background: transparent;
+  color: var(--ink-muted);
+  border: 1px dashed var(--ink-muted);
+}
 
 @media (prefers-color-scheme: dark) {
   .badge-plan-premium {

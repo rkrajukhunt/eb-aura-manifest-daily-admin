@@ -294,7 +294,9 @@ export default async function OverviewPage() {
             </div>
             <p className="muted small">
               Trial and premium mirror the backend&apos;s own premium check; lapsed had premium
-              once.
+              once. Test is sandbox purchases (App Review, TestFlight, Play testers) and internal
+              accounts — they keep premium in the app but are not customers. Revenue lives in
+              RevenueCat, which leaves sandbox out.
             </p>
           </Card>
 

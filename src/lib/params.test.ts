@@ -133,6 +133,26 @@ describe('planStatus', () => {
     assert.equal(planStatus({ ...base, expires_at: '2026-11-01T00:00:00Z' }, now), 'lapsed');
   });
 
+  it('puts sandbox purchases and internal accounts under Test, whatever the entitlement (#14)', () => {
+    assert.equal(planStatus({ ...base, is_sandbox: true }, now), 'test');
+    assert.equal(
+      planStatus(
+        { ...base, period_type: 'trial', expires_at: '2026-11-14T00:00:00Z', is_sandbox: true },
+        now,
+      ),
+      'test',
+    );
+    assert.equal(
+      planStatus(
+        { ...base, entitlement: 'free', lapsed_at: '2026-10-01T00:00:00Z', is_sandbox: true },
+        now,
+      ),
+      'test',
+    );
+    assert.equal(planStatus({ ...base, is_internal: true }, now), 'test');
+    assert.equal(planStatus({ ...base, is_sandbox: false, is_internal: false }, now), 'premium');
+  });
+
   it('treats free with a lapse as lapsed, and no row as free', () => {
     assert.equal(
       planStatus({ ...base, entitlement: 'free', lapsed_at: '2026-10-01T00:00:00Z' }, now),
