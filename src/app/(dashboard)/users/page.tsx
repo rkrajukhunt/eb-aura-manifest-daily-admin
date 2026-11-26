@@ -186,6 +186,7 @@ export default async function UsersPage({
                   {PLATFORM_LABELS[platform]}
                 </option>
               ))}
+              <option value="none">No device info yet</option>
             </select>
           </label>
           <label className="field">

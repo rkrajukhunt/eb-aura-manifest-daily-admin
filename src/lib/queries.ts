@@ -3,7 +3,7 @@ import 'server-only';
 import { activityUnionSql, SYSTEM_ACTION_KEYS } from './activity';
 import type { AppConfigRow, Platform } from './app-config';
 import { cachedQuery, hasCachedQuery } from './cache';
-import { versionArraySql } from './devices';
+import { topWithOther, versionArraySql } from './devices';
 import { readOnly, readOnlyWeb, tableExists } from './db';
 import {
   isUuid,
@@ -555,7 +555,9 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
     if (params.plan !== 'all') conditions.push(`r.plan = ${bind(params.plan)}`);
     if (params.onboarding === 'complete') conditions.push('r.onboarding_completed_at is not null');
     if (params.onboarding === 'incomplete') conditions.push('r.onboarding_completed_at is null');
-    if (params.platform !== 'all') conditions.push(`r.device_platform = ${bind(params.platform)}`);
+    if (params.platform === 'none') conditions.push('r.device_platform is null');
+    else if (params.platform !== 'all')
+      conditions.push(`r.device_platform = ${bind(params.platform)}`);
     if (params.appBelow) {
       const below = bind(params.appBelow);
       conditions.push(
@@ -1025,7 +1027,7 @@ export async function getDeviceBreakdown(): Promise<DeviceBreakdown | null> {
                 (select count(*)::int from recent_installs where never_signed_in) as installs_never_signed_in,
                 (select coalesce(jsonb_agg(jsonb_build_object('value', value, 'users', users) order by users desc), '[]'::jsonb) from platforms) as platforms,
                 (select coalesce(jsonb_agg(jsonb_build_object('value', value, 'users', users) order by users desc, value), '[]'::jsonb)
-                   from (select * from os_versions order by users desc, value limit 8) o) as os_versions,
+                   from os_versions) as os_versions,
                 (select coalesce(jsonb_agg(jsonb_build_object('value', value, 'users', users) order by sort_key desc, value desc), '[]'::jsonb) from app_versions) as app_versions`,
         [BREAKDOWN_WINDOW_DAYS],
       );
@@ -1036,7 +1038,8 @@ export async function getDeviceBreakdown(): Promise<DeviceBreakdown | null> {
         installsNeverSignedIn: row?.installs_never_signed_in ?? 0,
         windowDays: BREAKDOWN_WINDOW_DAYS,
         platforms: row?.platforms ?? [],
-        osVersions: row?.os_versions ?? [],
+        // The long tail of OS builds is folded into "Other".
+        osVersions: topWithOther(row?.os_versions ?? [], 8),
         appVersions: row?.app_versions ?? [],
       };
     }),

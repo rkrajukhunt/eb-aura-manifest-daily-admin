@@ -16,7 +16,13 @@ import {
   Time,
 } from '@/components/ui';
 import { requireAdmin } from '@/lib/auth';
-import { appVersionLabel, deviceLabel, platformLabel, pushPermissionLabel } from '@/lib/devices';
+import {
+  appVersionLabel,
+  deviceAt,
+  deviceLabel,
+  platformLabel,
+  pushPermissionLabel,
+} from '@/lib/devices';
 import {
   deviceFromUserAgent,
   formatDate,
@@ -495,6 +501,18 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
                             {job.status.replaceAll('_', ' ')}
                           </Badge>
                           {job.attempt > 1 && <span className="muted small"> ×{job.attempt}</span>}
+                          {job.status !== 'succeeded' && user.devices?.length
+                            ? (() => {
+                                // The install she was most likely on when the job was made (#30).
+                                const device = deviceAt(user.devices, job.created_at);
+                                return device ? (
+                                  <span className="muted small block">
+                                    {deviceLabel(device)} · app{' '}
+                                    {appVersionLabel(device.app_version, device.app_build)}
+                                  </span>
+                                ) : null;
+                              })()
+                            : null}
                         </td>
                         <td className="num">{formatDuration(job.latency_ms)}</td>
                         <td className="nowrap muted">

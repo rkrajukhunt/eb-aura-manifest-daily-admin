@@ -1,5 +1,5 @@
 import { isActionKey, type ActionKey } from './activity.ts';
-import { DEVICE_PLATFORMS, normalizeVersion, type DevicePlatform } from './devices.ts';
+import { normalizeVersion, PLATFORM_FILTERS, type PlatformFilter } from './devices.ts';
 import { PLAN_STATUSES, type PlanStatus } from './plan.ts';
 
 /**
@@ -61,8 +61,8 @@ export interface UserListParams {
   plan: PlanStatus | 'all';
   onboarding: OnboardingFilter;
   sort: UserSort;
-  /** Platform of her most recent device (#30). */
-  platform: DevicePlatform | 'all';
+  /** Platform of her most recent device; `none` = no device recorded yet (#30). */
+  platform: PlatformFilter;
   /** Only users whose latest app version is below this one, e.g. "1.0.5" (#30). */
   appBelow: string | null;
   page: number;
@@ -75,7 +75,7 @@ export function parseUserListParams(raw: RawSearchParams): UserListParams {
     plan: oneOf(first(raw.plan), ['all', ...PLAN_STATUSES] as const, 'all'),
     onboarding: oneOf(first(raw.onboarding), ONBOARDING_FILTERS, 'all'),
     sort: oneOf(first(raw.sort), USER_SORTS, 'last_active'),
-    platform: oneOf(first(raw.platform), ['all', ...DEVICE_PLATFORMS] as const, 'all'),
+    platform: oneOf(first(raw.platform), PLATFORM_FILTERS, 'all'),
     appBelow: normalizeVersion(first(raw.below)),
     page: pageNumber(first(raw.page)),
   };

@@ -63,6 +63,7 @@ describe('parseUserListParams', () => {
     assert.equal(p.sort, 'last_active');
     assert.equal(p.page, 1);
     assert.equal(parseUserListParams({ platform: 'web' }).platform, 'all');
+    assert.equal(parseUserListParams({ platform: 'none' }).platform, 'none');
     assert.equal(parseUserListParams({ below: "1.0'; --" }).appBelow, null);
     assert.equal(parseUserListParams({ below: '1.0.5.6.7' }).appBelow, null);
     assert.equal(parseUserListParams({ page: '1e9' }).page, 1);

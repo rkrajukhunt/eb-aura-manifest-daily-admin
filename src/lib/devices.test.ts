@@ -4,10 +4,12 @@ import { describe, it } from 'node:test';
 import {
   appVersionLabel,
   compareVersions,
+  deviceAt,
   deviceLabel,
   normalizeVersion,
   platformLabel,
   pushPermissionLabel,
+  topWithOther,
 } from './devices.ts';
 
 describe('normalizeVersion', () => {
@@ -73,5 +75,51 @@ describe('labels', () => {
     assert.equal(platformLabel('web'), '—');
     assert.equal(pushPermissionLabel('undetermined'), 'Not asked yet');
     assert.equal(pushPermissionLabel(null), '—');
+  });
+});
+
+describe('deviceAt', () => {
+  const phone = {
+    id: 'phone',
+    first_seen_at: '2026-11-01T00:00:00Z',
+    last_seen_at: '2026-11-20T00:00:00Z',
+  };
+  const tablet = {
+    id: 'tablet',
+    first_seen_at: '2026-11-10T00:00:00Z',
+    last_seen_at: '2026-11-25T00:00:00Z',
+  };
+
+  it('picks the install she had by then that was seen most recently', () => {
+    assert.equal(deviceAt([phone, tablet], '2026-11-05T00:00:00Z')?.id, 'phone');
+    assert.equal(deviceAt([phone, tablet], '2026-11-15T00:00:00Z')?.id, 'tablet');
+  });
+
+  it('falls back to the newest install when the job is older than every install', () => {
+    assert.equal(deviceAt([phone, tablet], '2026-10-01T00:00:00Z')?.id, 'tablet');
+  });
+
+  it('is null with no devices', () => {
+    assert.equal(deviceAt([], '2026-11-05T00:00:00Z'), null);
+  });
+});
+
+describe('topWithOther', () => {
+  it('keeps the largest rows and folds the rest into "Other"', () => {
+    const rows = [
+      { value: 'iOS 18.1', users: 5 },
+      { value: 'Android 14', users: 9 },
+      { value: 'Android 13', users: 2 },
+      { value: 'iOS 17.5', users: 1 },
+    ];
+    assert.deepEqual(topWithOther(rows, 2), [
+      { value: 'Android 14', users: 9 },
+      { value: 'iOS 18.1', users: 5 },
+      { value: 'Other', users: 3 },
+    ]);
+  });
+
+  it('leaves a short list alone', () => {
+    assert.equal(topWithOther([{ value: 'iOS 18.1', users: 1 }], 8).length, 1);
   });
 });

@@ -9,6 +9,10 @@
 export const DEVICE_PLATFORMS = ['ios', 'android'] as const;
 export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
 
+/** The users-list platform filter. `none` = no device recorded yet. */
+export const PLATFORM_FILTERS = ['all', ...DEVICE_PLATFORMS, 'none'] as const;
+export type PlatformFilter = (typeof PLATFORM_FILTERS)[number];
+
 export const PLATFORM_LABELS: Record<DevicePlatform, string> = {
   ios: 'iOS',
   android: 'Android',
@@ -90,4 +94,40 @@ const PUSH_LABELS: Record<string, string> = {
 
 export function pushPermissionLabel(value: string | null): string {
   return value ? (PUSH_LABELS[value] ?? value) : '—';
+}
+
+/**
+ * The install she was most likely on at `at` (e.g. when a job was made): of the
+ * installs she had already signed in on by then, the one seen most recently.
+ * Falls back to the newest install when none existed yet (the device was
+ * recorded after the job). Approximate on purpose: a row holds the install's
+ * current app version, not the version it had at `at`.
+ * (From feat/30-admin-device-info.)
+ */
+export function deviceAt<T extends { first_seen_at: string; last_seen_at: string }>(
+  devices: readonly T[],
+  at: string,
+): T | null {
+  if (devices.length === 0) return null;
+  const when = Date.parse(at);
+  const byLastSeen = [...devices].sort(
+    (a, b) => Date.parse(b.last_seen_at) - Date.parse(a.last_seen_at),
+  );
+  return byLastSeen.find((d) => Date.parse(d.first_seen_at) <= when) ?? byLastSeen[0] ?? null;
+}
+
+/**
+ * Keeps the `limit` largest rows and folds the rest into one "Other" row, so a
+ * long tail of OS builds doesn't push the chart off the card.
+ * (From feat/30-admin-device-info.)
+ */
+export function topWithOther<T extends { value: string | null; users: number }>(
+  rows: readonly T[],
+  limit: number,
+): { value: string | null; users: number }[] {
+  const sorted = [...rows].sort((a, b) => b.users - a.users);
+  if (sorted.length <= limit) return sorted;
+  const head = sorted.slice(0, limit);
+  const rest = sorted.slice(limit).reduce((sum, row) => sum + row.users, 0);
+  return [...head, { value: 'Other', users: rest }];
 }
