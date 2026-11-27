@@ -6,13 +6,14 @@ A standalone Next.js dashboard over Aura's Supabase Postgres. It is **read-only,
 - when each one was last active, and what they last did;
 - how many people were active in the last hour, 24 hours, 7 days and 30 days;
 - a live activity feed;
-- the app versions per store, which you can edit (see "App versions" below).
+- the app versions per store, which you can edit (see "App versions" below);
+- test and sandbox users (App Review, TestFlight, Play testers, the team), which you can delete through the backend (see "Test users" below).
 
 It is fully independent of the mobile app and the backend:
 
 - **Separate app:** it imports nothing from `apps/mobile` or `apps/backend`.
-- **No schema changes of its own:** it adds no tables, migrations or endpoints. The `app_config` table it edits belongs to the main migrations.
-- **Read-only, except app versions:** the only write is one fixed `UPDATE` of `app_config` (see Security).
+- **No schema changes of its own:** it adds no tables, migrations or endpoints. The `app_config` table it edits, and the `admin_actions` audit log and `/v1/admin/*` endpoints behind Test users, belong to the main migrations and the backend.
+- **Read-only, except app versions:** the only database write is one fixed `UPDATE` of `app_config` (see Security). Deleting test users is done by the **backend**, which the dashboard calls server-to-server; the dashboard's own database connection never deletes anything.
 
 | Page                           | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -21,6 +22,7 @@ It is fully independent of the mobile app and the backend:
 | **User** `/users/:id`          | <ul><li>Full activity timeline grouped by day</li><li>Active days in the last 30, usage counts</li><li>Subscription mirror, profile facts, notification settings</li><li>Devices (each app install, then sign-in sessions) and recent generation jobs, with the device she was most likely on next to failed or unfinished ones</li></ul>                                                                                                                                                                 |
 | **App versions** `/app-config` | <ul><li>Per store (iOS, Android): the minimum version (below it the app is blocked until updated) and the latest version (below it the app suggests an update)</li><li>The store link and an optional message shown on the update screen</li><li>Raising the minimum needs an explicit confirmation</li><li>Apps pick changes up within about a minute</li></ul>                                                                                                                                          |
 | **Activity** `/activity`       | <ul><li>Every event in the last hour, 24 hours, 7 days or 30 days</li><li>Filter by action, with an option to include system events</li><li>Auto-refreshes</li></ul>                                                                                                                                                                                                                                                                                                                                      |
+| **Test users** `/test-users`   | <ul><li>Accounts with a sandbox purchase and/or in `internal_accounts`, filterable</li><li>Select up to 50, preview exactly what would be removed (rows per table, audio files), type to confirm, see a result per user</li><li>Delete the whole account (same path as in-app “Delete account”) or remove only the sandbox purchase</li><li>Mark an account as internal; audit log of every run</li></ul>                                                                                                 |
 
 ## Run it
 
@@ -48,6 +50,8 @@ pnpm --filter @aura/admin start                    # port 3100
 | `DATABASE_SSL_CA`      | no       | Path to the Supabase CA certificate. With it, the server certificate is verified. Without it, TLS is still encrypted but unverified, which is the backend's behaviour too.                                                                        |
 | `WEB_DATABASE_URL`     | no       | <ul><li>The **website's** Supabase project (eb-aura-manifest-daily-web), where its `/support` form saves `support_messages`. Powers **Support → Website**.</li><li>Same format as `DATABASE_URL`. Read-only; see "Website inbox" below.</li></ul> |
 | `WEB_DATABASE_SSL_CA`  | no       | CA certificate for the website project. Defaults to `DATABASE_SSL_CA`.                                                                                                                                                                            |
+| `ADMIN_API_URL`        | no       | The backend's URL (`https://…`; `http://localhost` only locally). Powers **Test users**. Set together with `ADMIN_API_SECRET`.                                                                                                                    |
+| `ADMIN_API_SECRET`     | no       | At least 32 random characters, the **same value** as the backend's `ADMIN_API_SECRET`. Sent only from this server, never to a browser.                                                                                                            |
 
 The app builds without any of these set, so `pnpm build` across the monorepo keeps working. Missing or invalid variables are reported on the page by name only.
 
@@ -97,6 +101,7 @@ The dashboard shows **what kind of thing** someone did, never what they wrote:
 
 - **Read-only by construction.** Every page runs its queries inside one `BEGIN … READ ONLY` transaction (repeatable read, so all numbers on a page come from one snapshot), with a 20-second statement timeout. Postgres itself rejects any write, whatever role the connection string carries.
 - **One write: app versions.** `updateAppConfig` in `src/lib/db.ts` is the only code that opens a writable transaction. It runs one fixed `UPDATE` of `app_config`'s four editable columns (`min_version`, `latest_version`, `store_url`, `message`) for one platform. It is called only from the `saveAppConfig` Server Function, which checks the session first and validates the values (`src/lib/app-config.ts`). The table's own constraints check them again. A save only applies if the row hasn't changed since the page loaded, so two people editing at once can't silently overwrite each other. Each save is logged on the server as `[admin/app-config] …` (the shared password has no per-person identity).
+- **Test users go through the backend.** The Test users page calls `/v1/admin/*` on the backend with `ADMIN_API_SECRET`, from Server Functions that check the session first. The backend holds the service role, re-checks every safety rule and deletes through its one deletion path; see "Test users" below.
 - **Devices:** device facts only (platform, model, OS, app version and build, locale, time zone, push permission), from `app_installs` and `user_devices` (#29). No advertising id, serial number or location is stored.
 - **All values are bind parameters.** The only things interpolated into SQL are fixed fragments from `activity.ts`, `devices.ts`, `plan.ts` and `queries.ts`. Search escapes `LIKE` wildcards.
 - **Sign-in:**
@@ -167,6 +172,39 @@ alter role aura_admin_ro set default_transaction_read_only = on;
 ```
 
 The project's own `postgres` user also works (it bypasses row-level security), but the role above can only read that one table.
+
+## Test users
+
+App Review, TestFlight and Play license testers (and the team) pile up in production, because production accepts sandbox purchases on purpose (#14). The **Test users** page removes them safely (#62).
+
+**Who is listed.** Accounts whose `subscription_state.is_sandbox` is true and/or that are in `internal_accounts`. The list is only a suggestion: `is_sandbox` describes the current subscription, so a real customer who once tested can appear. Nothing is ever deleted automatically.
+
+**The flow.** Select (up to 50) → **Preview** (a dry run: rows per table, audio files, and who is protected and why) → type your name and the phrase (`DELETE 7 USERS`) → per-user result. The run is sent in chunks of 5 users, so no request outlasts a proxy timeout; if the connection drops, **Continue** picks up where it stopped.
+
+**Two actions.**
+
+- **Delete the account completely** (default): the backend's `AccountService`, exactly like in-app "Delete account" (audio files, every personal table, the auth user, then RevenueCat and PostHog best effort). Optional: also delete the installs only these users ever used, and their `llm_usage` rows (no effect until the #32 table is deployed). Shared installs are always kept.
+- **Remove only the sandbox purchase**, keeping the account: resets `subscription_state` to free. Optional: also delete the RevenueCat customer, so an active sandbox subscription doesn't sync back (skipped for anyone with real purchase history).
+
+**What protects real customers** (all enforced in the backend, `apps/backend/src/admin/`):
+
+- RevenueCat is asked right before each user is processed. Anyone with a live **production** purchase is skipped, unless they are in `internal_accounts`. The page's “Mark as internal” refuses accounts with a live real purchase (or when RevenueCat can't be checked), so a pasted wrong id can't expose a customer; a paying team member has to be flagged by hand in SQL. If RevenueCat can't be reached, non-internal users are skipped too.
+- Every delete is scoped to one previewed user id; there is no bulk `where is_sandbox` delete.
+- The preview is signed and expires after 15 minutes. The backend only processes the users, mode and options in it, and checks the typed phrase again.
+- Every run is written to `admin_actions`: who, when, which ids, counts per table and the result per user, with no personal content. A run has one row per preview, even if a response is lost and the run is continued. It stays after the users are gone, and the page shows the latest runs.
+
+**Setup.**
+
+1. Deploy the backend so migration `20261127020000_admin_sandbox_purge.sql` runs.
+2. Generate a secret (`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`) and set it as `ADMIN_API_SECRET` on **both** the backend and this dashboard. Set `ADMIN_API_URL` here to the backend's URL. Restart both.
+3. Make sure the backend has `REVENUECAT_SECRET_KEY`. Without it, only internal accounts can be deleted.
+
+Without the variables, the page explains what to set. With the read-only role, the audit log needs `select` on `admin_actions`; the migration grants it when the role exists, otherwise run:
+
+```sql
+grant select on public.admin_actions to aura_admin_ro;
+create policy admin_actions_admin_select on public.admin_actions for select to aura_admin_ro using (true);
+```
 
 ## Deploying
 

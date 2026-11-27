@@ -1164,6 +1164,73 @@ export async function getAppConfigs(options?: { fresh?: boolean }): Promise<AppC
 }
 
 // ---------------------------------------------------------------------------
+// Admin actions (audit log of test-user deletion, #62)
+// ---------------------------------------------------------------------------
+
+export interface AdminActionRow {
+  id: string;
+  action: 'sandbox_delete' | 'sandbox_reset' | 'mark_internal';
+  actor: string;
+  userCount: number;
+  succeeded: number;
+  failed: number;
+  status: 'running' | 'completed' | 'partial' | 'failed';
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface AdminActions {
+  rows: AdminActionRow[];
+  timeZone: string;
+  generatedAt: string;
+}
+
+/**
+ * The most recent runs, newest first. Read-only like every other page query;
+ * the backend writes the rows. Null when the table isn't on this database yet.
+ */
+export async function getAdminActions(limit = 20): Promise<AdminActions | null> {
+  return readOnly(async (query, { timeZone }) => {
+    if (!(await tableExists(query, 'public.admin_actions'))) return null;
+    const rows = await query<{
+      id: string;
+      action: AdminActionRow['action'];
+      actor: string;
+      user_count: number;
+      succeeded: number;
+      failed: number;
+      status: AdminActionRow['status'];
+      started_at: string;
+      finished_at: string | null;
+    }>(
+      `select a.id, a.action, a.actor, cardinality(a.user_ids) as user_count,
+              (select count(*) from jsonb_each(a.results) r where (r.value ->> 'ok')::boolean) as succeeded,
+              (select count(*) from jsonb_each(a.results) r where (r.value ->> 'ok')::boolean is not true) as failed,
+              a.status, a.started_at, a.finished_at
+         from public.admin_actions a
+        order by a.started_at desc, a.id
+        limit $1`,
+      [limit],
+    );
+    return {
+      rows: rows.map((row) => ({
+        id: row.id,
+        action: row.action,
+        actor: row.actor,
+        userCount: row.user_count,
+        succeeded: Number(row.succeeded),
+        failed: Number(row.failed),
+        status: row.status,
+        startedAt: row.started_at,
+        finishedAt: row.finished_at,
+      })),
+      timeZone,
+      generatedAt: new Date().toISOString(),
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Support messages
 // ---------------------------------------------------------------------------
 

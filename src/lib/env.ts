@@ -65,6 +65,38 @@ const webDbSchema = z.object({
   WEB_DATABASE_SSL_CA: z.preprocess(blankAsUnset, z.string().optional()),
 });
 
+/**
+ * The backend's admin API (#62), used by the Test users page to delete test
+ * accounts. The dashboard itself stays read-only: deletion happens in the
+ * backend, which holds the service role. Both optional — without them the
+ * page explains how to connect it. The secret is sent from this server only,
+ * never to a browser.
+ */
+const adminApiSchema = z
+  .object({
+    ADMIN_API_URL: z.preprocess(
+      blankAsUnset,
+      z
+        .string()
+        .url('must be the backend URL, e.g. https://api.example.com')
+        .refine(
+          (value) =>
+            /^https:\/\//.test(value) || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(value),
+          'must be https (http only for localhost)',
+        )
+        .optional(),
+    ),
+    ADMIN_API_SECRET: z.preprocess(
+      blankAsUnset,
+      z.string().min(32, 'must be at least 32 characters').optional(),
+    ),
+  })
+  .refine((env) => Boolean(env.ADMIN_API_URL) === Boolean(env.ADMIN_API_SECRET), {
+    message: 'and ADMIN_API_SECRET must be set together',
+    path: ['ADMIN_API_URL'],
+  });
+
+export type AdminApiConfig = z.infer<typeof adminApiSchema>;
 export type AuthConfig = z.infer<typeof authSchema>;
 export type WebDbConfig = z.infer<typeof webDbSchema>;
 export type DbConfig = z.infer<typeof dbSchema>;
@@ -92,6 +124,14 @@ export function parseDbConfig(env: Env): ConfigResult<DbConfig> {
 
 export function parseWebDbConfig(env: Env): ConfigResult<WebDbConfig> {
   return parse(webDbSchema, env);
+}
+
+export function parseAdminApiConfig(env: Env): ConfigResult<AdminApiConfig> {
+  return parse(adminApiSchema, env);
+}
+
+export function adminApiConfig(): ConfigResult<AdminApiConfig> {
+  return parseAdminApiConfig(process.env);
 }
 
 export function webDbConfig(): ConfigResult<WebDbConfig> {

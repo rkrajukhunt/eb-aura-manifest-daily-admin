@@ -1752,3 +1752,42 @@ a.user-cell:hover .user-name {
     min-width: 160px;
   }
 }
+
+/* ---- Test users (#62) ---- */
+.button-danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.button-danger:hover {
+  background: color-mix(in srgb, var(--danger) 85%, #000);
+}
+
+.confirm-box {
+  max-width: none;
+  margin-top: 16px;
+}
+
+.count-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.mode-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+}
+
+.mode-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-left: 26px;
+}
