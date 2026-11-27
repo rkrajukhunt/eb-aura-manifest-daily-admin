@@ -9,12 +9,15 @@ import {
   isUuid,
   likePattern,
   PAGE_SIZE,
+  pageOffset,
   parseFeedParams,
   parseSupportParams,
   parseUserListParams,
   WINDOW_HOURS,
   type FeedParams,
   type SupportParams,
+  type UserDataPages,
+  type UserDetailPages,
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
@@ -710,18 +713,30 @@ export interface DeviceRow {
   other_accounts: number;
 }
 
+/** One page of a list, plus the full row count for the pager (#64). */
+export interface Paged<T> {
+  rows: T[];
+  total: number;
+}
+
 export interface UserDetail {
   timeZone: string;
   generatedAt: string;
+  pageSize: number;
   profile: UserProfile;
-  /** Every install, most recently seen first. Null when the table doesn't exist yet. */
-  devices: DeviceRow[] | null;
+  /** Installs, most recently seen first. Null when the table doesn't exist yet. */
+  devices: Paged<DeviceRow> | null;
+  /**
+   * Her most recently seen installs (the first page), whatever page of
+   * `devices` is shown: the jobs list looks up the device a job ran on here.
+   */
+  recentDevices: DeviceRow[] | null;
   subscription: SubscriptionDetail | null;
   counts: UserCounts;
-  sessions: SessionInfo[];
-  jobs: JobRow[];
+  sessions: Paged<SessionInfo>;
+  jobs: Paged<JobRow>;
   prefs: NotificationPrefs | null;
-  timeline: TimelineEvent[];
+  timeline: Paged<TimelineEvent>;
 }
 
 function emptyCounts(): UserCounts {
@@ -753,10 +768,58 @@ function jsonTimestamp(value: unknown): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-export async function getUser(id: string): Promise<UserDetail | null> {
+/** One page of her installs, most recently seen first; the id breaks ties so pages don't overlap. */
+async function deviceRows(query: QueryFn, id: string, page: number): Promise<Paged<DeviceRow>> {
+  const offset = pageOffset(page);
+  const rows = await query<DeviceRow & { total: number }>(
+    `select i.install_id::text as install_id, i.platform, i.device_model, i.device_type,
+            i.manufacturer, i.os_name, i.os_version, i.app_version, i.app_build,
+            i.locale, i.timezone, i.push_permission, i.usage_sharing,
+            i.first_seen_at as install_first_seen_at,
+            ud.first_seen_at, ud.last_seen_at, ud.signed_out_at,
+            (select count(*)::int from public.user_devices o
+              where o.install_id = i.install_id and o.user_id <> ud.user_id) as other_accounts,
+            count(*) over ()::int as total
+       from public.user_devices ud
+       join public.app_installs i on i.install_id = ud.install_id
+      where ud.user_id = $1::uuid
+      order by ud.last_seen_at desc, ud.install_id
+      limit $2 offset $3`,
+    [id, PAGE_SIZE, offset],
+  );
+
+  let total = rows[0]?.total ?? 0;
+  // An offset past the end still needs the total for the pager.
+  if (rows.length === 0 && offset > 0) {
+    const [count] = await query<{ total: number }>(
+      `select count(*)::int as total
+         from public.user_devices ud
+         join public.app_installs i on i.install_id = ud.install_id
+        where ud.user_id = $1::uuid`,
+      [id],
+    );
+    total = count?.total ?? 0;
+  }
+
+  return {
+    total,
+    rows: rows.map(({ total: _total, ...device }) => ({
+      ...device,
+      install_first_seen_at: toIso(device.install_first_seen_at),
+      first_seen_at: toIso(device.first_seen_at),
+      last_seen_at: toIso(device.last_seen_at),
+      signed_out_at: toIso(device.signed_out_at),
+    })),
+  };
+}
+
+export async function getUser(
+  id: string,
+  pages: UserDetailPages = { timeline: 1, jobs: 1, sessions: 1, devices: 1 },
+): Promise<UserDetail | null> {
   if (!isUuid(id)) return null;
 
-  return cachedQuery(`user:${id}`, () =>
+  return cachedQuery(`user:${id}:${JSON.stringify(pages)}`, () =>
     readOnly(async (query, { timeZone }) => {
       const userActivityAll = activityUnionSql({ includeSystem: true, userParam: 1 });
       const [row] = await query<{
@@ -764,9 +827,12 @@ export async function getUser(id: string): Promise<UserDetail | null> {
         subscription: SubscriptionDetail | null;
         counts: UserCounts | null;
         sessions: { s: Record<string, unknown>; last_refresh: unknown }[];
+        sessions_total: number;
         jobs: JobRow[];
+        jobs_total: number;
         prefs: NotificationPrefs | null;
         timeline: TimelineEvent[];
+        timeline_total: number;
       }>(
         `with user_act as materialized (
          select a.at, a.action, a.detail
@@ -825,19 +891,20 @@ export async function getUser(id: string): Promise<UserDetail | null> {
        ),
        session_rows as (
          select to_jsonb(s) as s,
-                (select max(rt.created_at) from auth.refresh_tokens rt where rt.session_id = s.id) as last_refresh
+                (select max(rt.created_at) from auth.refresh_tokens rt where rt.session_id = s.id) as last_refresh,
+                s.created_at as sort_at, s.id as sort_id
          from auth.sessions s
          where s.user_id = $1::uuid
-         order by s.created_at desc
-         limit 10
+         order by s.created_at desc, s.id desc
+         limit $4 offset $7
        ),
        job_rows as (
          select id, artifact::text as artifact, status::text as status, attempt,
                 left(error, 240) as error, latency_ms, created_at, finished_at
          from public.generation_jobs
          where user_id = $1::uuid
-         order by created_at desc
-         limit 20
+         order by created_at desc, id desc
+         limit $4 offset $6
        ),
        prefs_row as (
          select arrival_enabled, affirmation_nudge::text as affirmation_nudge, softened, ignored_arrival_count
@@ -846,18 +913,31 @@ export async function getUser(id: string): Promise<UserDetail | null> {
        timeline_rows as (
          select a.at, a.action, a.detail
          from user_act a
-         order by a.at desc
-         limit 150
+         order by a.at desc, a.action, a.detail
+         limit $4 offset $5
        )
        select
          (select row_to_json(profile_row) from profile_row) as profile,
          (select row_to_json(sub_row) from sub_row) as subscription,
          (select row_to_json(counts_row) from counts_row) as counts,
-         (select coalesce(jsonb_agg(session_rows), '[]'::jsonb) from session_rows) as sessions,
-         (select coalesce(jsonb_agg(job_rows order by job_rows.created_at desc), '[]'::jsonb) from job_rows) as jobs,
+         (select coalesce(jsonb_agg(jsonb_build_object('s', r.s, 'last_refresh', r.last_refresh)
+                                    order by r.sort_at desc, r.sort_id desc), '[]'::jsonb)
+            from session_rows r) as sessions,
+         (select count(*)::int from auth.sessions where user_id = $1::uuid) as sessions_total,
+         (select coalesce(jsonb_agg(job_rows order by job_rows.created_at desc, job_rows.id desc), '[]'::jsonb) from job_rows) as jobs,
+         (select count(*)::int from public.generation_jobs where user_id = $1::uuid) as jobs_total,
          (select row_to_json(prefs_row) from prefs_row) as prefs,
-         (select coalesce(jsonb_agg(timeline_rows order by timeline_rows.at desc), '[]'::jsonb) from timeline_rows) as timeline`,
-        [id, hoursAgo(WINDOW_HOURS['30d']), timeZone],
+         (select coalesce(jsonb_agg(timeline_rows order by timeline_rows.at desc, timeline_rows.action, timeline_rows.detail), '[]'::jsonb) from timeline_rows) as timeline,
+         (select count(*)::int from user_act) as timeline_total`,
+        [
+          id,
+          hoursAgo(WINDOW_HOURS['30d']),
+          timeZone,
+          PAGE_SIZE,
+          pageOffset(pages.timeline),
+          pageOffset(pages.jobs),
+          pageOffset(pages.sessions),
+        ],
       );
 
       if (!row?.profile) return null;
@@ -908,43 +988,26 @@ export async function getUser(id: string): Promise<UserDetail | null> {
         at: toIso(event.at),
       }));
 
-      const devices = (await tableExists(query, 'public.app_installs'))
-        ? (
-            await query<DeviceRow>(
-              `select i.install_id::text as install_id, i.platform, i.device_model, i.device_type,
-                      i.manufacturer, i.os_name, i.os_version, i.app_version, i.app_build,
-                      i.locale, i.timezone, i.push_permission, i.usage_sharing,
-                      i.first_seen_at as install_first_seen_at,
-                      ud.first_seen_at, ud.last_seen_at, ud.signed_out_at,
-                      (select count(*)::int from public.user_devices o
-                        where o.install_id = i.install_id and o.user_id <> ud.user_id) as other_accounts
-                 from public.user_devices ud
-                 join public.app_installs i on i.install_id = ud.install_id
-                where ud.user_id = $1::uuid
-                order by ud.last_seen_at desc
-                limit 20`,
-              [id],
-            )
-          ).map((device) => ({
-            ...device,
-            install_first_seen_at: toIso(device.install_first_seen_at),
-            first_seen_at: toIso(device.first_seen_at),
-            last_seen_at: toIso(device.last_seen_at),
-            signed_out_at: toIso(device.signed_out_at),
-          }))
-        : null;
+      let devices: Paged<DeviceRow> | null = null;
+      let recentDevices: DeviceRow[] | null = null;
+      if (await tableExists(query, 'public.app_installs')) {
+        devices = await deviceRows(query, id, pages.devices);
+        recentDevices = pages.devices === 1 ? devices.rows : (await deviceRows(query, id, 1)).rows;
+      }
 
       return {
         timeZone,
         generatedAt: new Date().toISOString(),
+        pageSize: PAGE_SIZE,
         profile,
         devices,
+        recentDevices,
         subscription,
         counts: row.counts ?? emptyCounts(),
-        sessions,
-        jobs,
+        sessions: { rows: sessions, total: row.sessions_total ?? 0 },
+        jobs: { rows: jobs, total: row.jobs_total ?? 0 },
         prefs: row.prefs ?? null,
-        timeline,
+        timeline: { rows: timeline, total: row.timeline_total ?? 0 },
       };
     }),
   );
@@ -1284,18 +1347,10 @@ export async function getWebSupportMessages(params: SupportParams): Promise<WebS
 // User data (what she shared)
 // ---------------------------------------------------------------------------
 
-/** Lists are capped so one heavy account cannot stall the page. */
-export const USER_DATA_LIMITS = {
-  answers: 500,
-  memories: 200,
-  gratitude: 100,
-  moments: 60,
-  affirmations: 100,
-} as const;
-
 export interface UserData {
   timeZone: string;
   generatedAt: string;
+  pageSize: number;
   header: {
     id: string;
     email: string | null;
@@ -1303,7 +1358,13 @@ export interface UserData {
     plan: PlanStatus;
     onboarding_completed_at: string | null;
   };
-  answers: { screen_id: string; answer: unknown; skipped: boolean; created_at: string }[];
+  answers: Paged<{
+    id: string;
+    screen_id: string;
+    answer: unknown;
+    skipped: boolean;
+    created_at: string;
+  }>;
   profile: {
     name: string | null;
     pronoun: string | null;
@@ -1324,7 +1385,7 @@ export interface UserData {
     active: boolean;
     created_at: string;
   }[];
-  memories: {
+  memories: Paged<{
     id: string;
     content: string;
     verbatim: string | null;
@@ -1334,17 +1395,17 @@ export interface UserData {
     expires_at: string | null;
     last_used_at: string | null;
     created_at: string;
-  }[];
+  }>;
   phrases: { phrase: string; use_count: number }[];
   neverInclude: string[];
-  gratitude: {
+  gratitude: Paged<{
     id: string;
     entry: string;
     prompt_shown: string | null;
     entry_date: string;
     created_at: string;
-  }[];
-  moments: {
+  }>;
+  moments: Paged<{
     id: string;
     type: string;
     status: string;
@@ -1354,8 +1415,8 @@ export interface UserData {
     duration_ms: number | null;
     favorited_at: string | null;
     created_at: string;
-  }[];
-  affirmations: {
+  }>;
+  affirmations: Paged<{
     id: string;
     text: string;
     kind: string;
@@ -1364,25 +1425,35 @@ export interface UserData {
     revealed_at: string | null;
     saved_at: string | null;
     created_at: string;
-  }[];
+  }>;
 }
 
-export async function getUserData(id: string): Promise<UserData | null> {
+type Rows<T> = T extends Paged<infer R> ? R[] : never;
+
+export async function getUserData(
+  id: string,
+  pages: UserDataPages = { answers: 1, memories: 1, gratitude: 1, affirmations: 1, moments: 1 },
+): Promise<UserData | null> {
   if (!isUuid(id)) return null;
 
-  return cachedQuery(`user-data:${id}`, () =>
+  return cachedQuery(`user-data:${id}:${JSON.stringify(pages)}`, () =>
     readOnly(async (query, { timeZone }) => {
       const [row] = await query<{
         header: UserData['header'] | null;
         profile: UserData['profile'];
-        answers: UserData['answers'];
+        answers: Rows<UserData['answers']>;
+        answers_total: number;
         people: UserData['people'];
-        memories: UserData['memories'];
+        memories: Rows<UserData['memories']>;
+        memories_total: number;
         phrases: UserData['phrases'];
         never_include: string[];
-        gratitude: UserData['gratitude'];
-        moments: UserData['moments'];
-        affirmations: UserData['affirmations'];
+        gratitude: Rows<UserData['gratitude']>;
+        gratitude_total: number;
+        moments: Rows<UserData['moments']>;
+        moments_total: number;
+        affirmations: Rows<UserData['affirmations']>;
+        affirmations_total: number;
       }>(
         `with header_row as (
          select u.id, u.email::text as email, p.name, p.onboarding_completed_at, ${PLAN_SQL} as plan
@@ -1397,9 +1468,9 @@ export async function getUserData(id: string): Promise<UserData | null> {
          from public.profiles where user_id = $1::uuid
        ),
        answer_rows as (
-         select screen_id, answer, skipped, created_at
+         select id, screen_id, answer, skipped, created_at
          from public.onboarding_answers where user_id = $1::uuid
-         order by created_at desc limit ${USER_DATA_LIMITS.answers}
+         order by created_at desc, id desc limit $2 offset $3
        ),
        people_rows as (
          select id, name, descriptor, active, created_at
@@ -1409,7 +1480,7 @@ export async function getUserData(id: string): Promise<UserData | null> {
          select id, content, verbatim, emotional_weight, use_count, excluded, expires_at,
                 last_used_at, created_at
          from public.memory_items where user_id = $1::uuid and deleted_at is null
-         order by created_at desc limit ${USER_DATA_LIMITS.memories}
+         order by created_at desc, id desc limit $2 offset $4
        ),
        phrase_rows as (
          select phrase, use_count from public.exact_phrases
@@ -1421,33 +1492,47 @@ export async function getUserData(id: string): Promise<UserData | null> {
        gratitude_rows as (
          select id, entry, prompt_shown, entry_date::text as entry_date, created_at
          from public.gratitude_entries where user_id = $1::uuid
-         order by entry_date desc, created_at desc limit ${USER_DATA_LIMITS.gratitude}
+         order by entry_date desc, created_at desc, id desc limit $2 offset $5
        ),
        moment_rows as (
          select id, type::text as type, status::text as status, title, body, desire_text,
                 duration_ms, favorited_at, created_at
          from public.moments where user_id = $1::uuid and status <> 'replaced'
-         order by created_at desc limit ${USER_DATA_LIMITS.moments}
+         order by created_at desc, id desc limit $2 offset $7
        ),
        affirmation_rows as (
          select id, text, kind::text as kind, goal_area, why_line, revealed_at, saved_at, created_at
          from public.affirmations
          where user_id = $1::uuid and (revealed_at is not null or saved_at is not null)
-         order by (saved_at is null), coalesce(saved_at, revealed_at) desc
-         limit ${USER_DATA_LIMITS.affirmations}
+         order by (saved_at is null), coalesce(saved_at, revealed_at) desc, id desc
+         limit $2 offset $6
        )
        select
          (select row_to_json(header_row) from header_row) as header,
          (select row_to_json(profile_row) from profile_row) as profile,
-         (select coalesce(jsonb_agg(answer_rows order by answer_rows.created_at desc), '[]'::jsonb) from answer_rows) as answers,
+         (select coalesce(jsonb_agg(answer_rows order by answer_rows.created_at desc, answer_rows.id desc), '[]'::jsonb) from answer_rows) as answers,
+         (select count(*)::int from public.onboarding_answers where user_id = $1::uuid) as answers_total,
          (select coalesce(jsonb_agg(people_rows order by people_rows.active desc, people_rows.created_at), '[]'::jsonb) from people_rows) as people,
-         (select coalesce(jsonb_agg(memory_rows order by memory_rows.created_at desc), '[]'::jsonb) from memory_rows) as memories,
+         (select coalesce(jsonb_agg(memory_rows order by memory_rows.created_at desc, memory_rows.id desc), '[]'::jsonb) from memory_rows) as memories,
+         (select count(*)::int from public.memory_items where user_id = $1::uuid and deleted_at is null) as memories_total,
          (select coalesce(jsonb_agg(phrase_rows), '[]'::jsonb) from phrase_rows) as phrases,
          (select coalesce(jsonb_agg(never_rows.term), '[]'::jsonb) from never_rows) as never_include,
-         (select coalesce(jsonb_agg(gratitude_rows order by gratitude_rows.entry_date desc, gratitude_rows.created_at desc), '[]'::jsonb) from gratitude_rows) as gratitude,
-         (select coalesce(jsonb_agg(moment_rows order by moment_rows.created_at desc), '[]'::jsonb) from moment_rows) as moments,
-         (select coalesce(jsonb_agg(affirmation_rows order by (affirmation_rows.saved_at is null), coalesce(affirmation_rows.saved_at, affirmation_rows.revealed_at) desc), '[]'::jsonb) from affirmation_rows) as affirmations`,
-        [id],
+         (select coalesce(jsonb_agg(gratitude_rows order by gratitude_rows.entry_date desc, gratitude_rows.created_at desc, gratitude_rows.id desc), '[]'::jsonb) from gratitude_rows) as gratitude,
+         (select count(*)::int from public.gratitude_entries where user_id = $1::uuid) as gratitude_total,
+         (select coalesce(jsonb_agg(moment_rows order by moment_rows.created_at desc, moment_rows.id desc), '[]'::jsonb) from moment_rows) as moments,
+         (select count(*)::int from public.moments where user_id = $1::uuid and status <> 'replaced') as moments_total,
+         (select coalesce(jsonb_agg(affirmation_rows order by (affirmation_rows.saved_at is null), coalesce(affirmation_rows.saved_at, affirmation_rows.revealed_at) desc, affirmation_rows.id desc), '[]'::jsonb) from affirmation_rows) as affirmations,
+         (select count(*)::int from public.affirmations
+           where user_id = $1::uuid and (revealed_at is not null or saved_at is not null)) as affirmations_total`,
+        [
+          id,
+          PAGE_SIZE,
+          pageOffset(pages.answers),
+          pageOffset(pages.memories),
+          pageOffset(pages.gratitude),
+          pageOffset(pages.affirmations),
+          pageOffset(pages.moments),
+        ],
       );
 
       if (!row?.header) return null;
@@ -1455,33 +1540,49 @@ export async function getUserData(id: string): Promise<UserData | null> {
       return {
         timeZone,
         generatedAt: new Date().toISOString(),
+        pageSize: PAGE_SIZE,
         header: {
           ...row.header,
           onboarding_completed_at: toIso(row.header.onboarding_completed_at),
         },
-        answers: (row.answers ?? []).map((a) => ({ ...a, created_at: toIso(a.created_at) })),
+        answers: {
+          total: row.answers_total ?? 0,
+          rows: (row.answers ?? []).map((a) => ({ ...a, created_at: toIso(a.created_at) })),
+        },
         profile: row.profile ?? null,
         people: (row.people ?? []).map((p) => ({ ...p, created_at: toIso(p.created_at) })),
-        memories: (row.memories ?? []).map((m) => ({
-          ...m,
-          expires_at: toIso(m.expires_at),
-          last_used_at: toIso(m.last_used_at),
-          created_at: toIso(m.created_at),
-        })),
+        memories: {
+          total: row.memories_total ?? 0,
+          rows: (row.memories ?? []).map((m) => ({
+            ...m,
+            expires_at: toIso(m.expires_at),
+            last_used_at: toIso(m.last_used_at),
+            created_at: toIso(m.created_at),
+          })),
+        },
         phrases: row.phrases ?? [],
         neverInclude: row.never_include ?? [],
-        gratitude: (row.gratitude ?? []).map((g) => ({ ...g, created_at: toIso(g.created_at) })),
-        moments: (row.moments ?? []).map((m) => ({
-          ...m,
-          favorited_at: toIso(m.favorited_at),
-          created_at: toIso(m.created_at),
-        })),
-        affirmations: (row.affirmations ?? []).map((a) => ({
-          ...a,
-          revealed_at: toIso(a.revealed_at),
-          saved_at: toIso(a.saved_at),
-          created_at: toIso(a.created_at),
-        })),
+        gratitude: {
+          total: row.gratitude_total ?? 0,
+          rows: (row.gratitude ?? []).map((g) => ({ ...g, created_at: toIso(g.created_at) })),
+        },
+        moments: {
+          total: row.moments_total ?? 0,
+          rows: (row.moments ?? []).map((m) => ({
+            ...m,
+            favorited_at: toIso(m.favorited_at),
+            created_at: toIso(m.created_at),
+          })),
+        },
+        affirmations: {
+          total: row.affirmations_total ?? 0,
+          rows: (row.affirmations ?? []).map((a) => ({
+            ...a,
+            revealed_at: toIso(a.revealed_at),
+            saved_at: toIso(a.saved_at),
+            created_at: toIso(a.created_at),
+          })),
+        },
       };
     }),
   );

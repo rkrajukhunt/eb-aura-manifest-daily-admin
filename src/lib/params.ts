@@ -28,6 +28,71 @@ function pageNumber(value: string | undefined): number {
 
 export const PAGE_SIZE = 50;
 
+/** Rows to skip for a 1-based page. */
+export function pageOffset(page: number, pageSize: number = PAGE_SIZE): number {
+  return (page - 1) * pageSize;
+}
+
+export interface PageRange {
+  /** 1-based index of the first row shown; 0 when there are no rows. */
+  from: number;
+  /** 1-based index of the last row shown. */
+  to: number;
+  /** Number of pages, at least 1. */
+  pages: number;
+  /** The page points past the last row (a stale or hand-edited URL). */
+  pastEnd: boolean;
+}
+
+/** What "Showing X–Y of Z" says for a page. */
+export function pageRange(page: number, total: number, pageSize: number = PAGE_SIZE): PageRange {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const pastEnd = total > 0 && page > pages;
+  return {
+    from: total === 0 || pastEnd ? 0 : pageOffset(page, pageSize) + 1,
+    to: pastEnd ? 0 : Math.min(total, page * pageSize),
+    pages,
+    pastEnd,
+  };
+}
+
+/**
+ * One page param per list, so paging one list on a page doesn't reset the
+ * others (#64). `?timeline=2&jobs=3` → { timeline: 2, jobs: 3, ... }.
+ */
+function listPages<K extends string>(raw: RawSearchParams, keys: readonly K[]): Record<K, number> {
+  return Object.fromEntries(keys.map((key) => [key, pageNumber(first(raw[key]))])) as Record<
+    K,
+    number
+  >;
+}
+
+// --- One user (#64) ------------------------------------------------------------
+
+/** The paginated lists on `/users/[id]`; each key is also its URL param. */
+export const USER_DETAIL_LISTS = ['timeline', 'jobs', 'sessions', 'devices'] as const;
+export type UserDetailList = (typeof USER_DETAIL_LISTS)[number];
+export type UserDetailPages = Record<UserDetailList, number>;
+
+export function parseUserDetailParams(raw: RawSearchParams): UserDetailPages {
+  return listPages(raw, USER_DETAIL_LISTS);
+}
+
+/** The paginated lists on `/users/[id]/data`; each key is also its URL param. */
+export const USER_DATA_LISTS = [
+  'answers',
+  'memories',
+  'gratitude',
+  'affirmations',
+  'moments',
+] as const;
+export type UserDataList = (typeof USER_DATA_LISTS)[number];
+export type UserDataPages = Record<UserDataList, number>;
+
+export function parseUserDataParams(raw: RawSearchParams): UserDataPages {
+  return listPages(raw, USER_DATA_LISTS);
+}
+
 // --- Users list --------------------------------------------------------------
 
 export const ACTIVE_WINDOWS = ['all', '24h', '7d', '30d', 'dormant'] as const;

@@ -32,7 +32,10 @@ export function Card({
   children,
   flush,
   className,
+  id,
 }: {
+  /** Anchor for links that land on this card (e.g. a list's pager). */
+  id?: string;
   title?: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
@@ -42,7 +45,7 @@ export function Card({
   className?: string;
 }) {
   return (
-    <section className={['card', className].filter(Boolean).join(' ')}>
+    <section id={id} className={['card', className].filter(Boolean).join(' ')}>
       {(title || action) && (
         <div className="card-head">
           <div>

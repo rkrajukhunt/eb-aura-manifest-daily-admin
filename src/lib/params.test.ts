@@ -6,8 +6,13 @@ import { deviceFromUserAgent, formatPercent, initials, relativeTime } from './fo
 import {
   isUuid,
   likePattern,
+  PAGE_SIZE,
+  pageOffset,
+  pageRange,
   parseFeedParams,
   parseSupportParams,
+  parseUserDataParams,
+  parseUserDetailParams,
   parseUserListParams,
   withParams,
 } from './params.ts';
@@ -280,5 +285,66 @@ describe('rate limiter', () => {
     assert.equal(limiter.attempt('b', 1), true);
     limiter.reset('a');
     assert.equal(limiter.attempt('a', 2), true);
+  });
+});
+
+describe('parseUserDetailParams (#64)', () => {
+  it('starts every list on page 1', () => {
+    assert.deepEqual(parseUserDetailParams({}), { timeline: 1, jobs: 1, sessions: 1, devices: 1 });
+  });
+
+  it('reads each list from its own param, so paging one keeps the others', () => {
+    assert.deepEqual(parseUserDetailParams({ timeline: '3', jobs: '2', page: '9' }), {
+      timeline: 3,
+      jobs: 2,
+      sessions: 1,
+      devices: 1,
+    });
+  });
+
+  it('falls back to page 1 on anything that is not a sane page number', () => {
+    const p = parseUserDetailParams({
+      timeline: '-1',
+      jobs: '2.5',
+      sessions: '1; drop table users',
+      devices: '1e9',
+    });
+    assert.deepEqual(p, { timeline: 1, jobs: 1, sessions: 1, devices: 1 });
+    assert.equal(parseUserDetailParams({ jobs: ['4', '7'] }).jobs, 4);
+  });
+});
+
+describe('parseUserDataParams (#64)', () => {
+  it('reads all five lists independently', () => {
+    assert.deepEqual(
+      parseUserDataParams({ answers: '2', memories: '5', moments: '0', other: '3' }),
+      { answers: 2, memories: 5, gratitude: 1, affirmations: 1, moments: 1 },
+    );
+  });
+});
+
+describe('page boundaries (#64)', () => {
+  it('skips whole pages', () => {
+    assert.equal(pageOffset(1), 0);
+    assert.equal(pageOffset(3), 2 * PAGE_SIZE);
+    assert.equal(pageOffset(2, 10), 10);
+  });
+
+  it('first page', () => {
+    assert.deepEqual(pageRange(1, 120), { from: 1, to: 50, pages: 3, pastEnd: false });
+  });
+
+  it('last page is partial and reaches the oldest row', () => {
+    assert.deepEqual(pageRange(3, 120), { from: 101, to: 120, pages: 3, pastEnd: false });
+    assert.deepEqual(pageRange(2, 100), { from: 51, to: 100, pages: 2, pastEnd: false });
+  });
+
+  it('out-of-range page says so instead of a nonsense range', () => {
+    assert.deepEqual(pageRange(4, 120), { from: 0, to: 0, pages: 3, pastEnd: true });
+  });
+
+  it('an empty list is one empty page, never past the end', () => {
+    assert.deepEqual(pageRange(1, 0), { from: 0, to: 0, pages: 1, pastEnd: false });
+    assert.deepEqual(pageRange(5, 0), { from: 0, to: 0, pages: 1, pastEnd: false });
   });
 });

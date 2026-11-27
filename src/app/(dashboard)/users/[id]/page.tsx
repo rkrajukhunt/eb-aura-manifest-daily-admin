@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
 import { CopyButton } from '@/components/client';
+import { Pagination } from '@/components/pagination';
 import {
   ActionLabel,
   Avatar,
@@ -31,7 +32,13 @@ import {
   formatNumber,
   formatPercent,
 } from '@/lib/format';
-import { isUuid } from '@/lib/params';
+import {
+  isUuid,
+  parseUserDetailParams,
+  type RawSearchParams,
+  type UserDetailList,
+  type UserDetailPages,
+} from '@/lib/params';
 import { getUser, type TimelineEvent } from '@/lib/queries';
 
 import { UserTabs } from './user-tabs';
@@ -96,16 +103,41 @@ function clockTime(iso: string, timeZone: string): string {
   }).format(new Date(iso));
 }
 
-export default async function UserPage({ params }: { params: Promise<{ id: string }> }) {
+/** Every list's current page, minus the defaults, so paging one list keeps the others (#64). */
+function pageParams(pages: UserDetailPages): Record<string, number | undefined> {
+  return Object.fromEntries(
+    Object.entries(pages).map(([key, page]) => [key, page === 1 ? undefined : page]),
+  );
+}
+
+export default async function UserPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<RawSearchParams>;
+}) {
   await requireAdmin();
   const { id } = await params;
-  const user = await getUser(id);
+  const pages = parseUserDetailParams(await searchParams);
+  const user = await getUser(id, pages);
   if (!user) notFound();
 
   const { profile, subscription, counts, timeZone } = user;
   const now = Date.parse(user.generatedAt);
   // Her most recently seen install: shown next to failed or stuck jobs (#30).
-  const latestDevice = user.devices?.[0] ?? null;
+  const latestDevice = user.recentDevices?.[0] ?? null;
+  const pager = (list: UserDetailList, total: number) => (
+    <Pagination
+      page={pages[list]}
+      pageSize={user.pageSize}
+      total={total}
+      basePath={`/users/${profile.id}`}
+      params={pageParams(pages)}
+      paramKey={list}
+      anchor={list}
+    />
+  );
   const displayName = profile.name?.trim() || profile.email || 'No name';
 
   return (
@@ -181,14 +213,15 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
 
       <div className="grid grid-detail">
         <Card
+          id="timeline"
           title="Activity timeline"
           description="Newest first · system events (pushes sent, store renewals) are dimmed"
         >
-          {user.timeline.length === 0 ? (
+          {user.timeline.rows.length === 0 && user.timeline.total === 0 ? (
             <EmptyState title="No recorded activity" />
           ) : (
             <ol className="timeline">
-              {byDay(user.timeline, timeZone).map((group) => (
+              {byDay(user.timeline.rows, timeZone).map((group) => (
                 <li key={group.day} className="timeline-day">
                   <h3 className="timeline-date">{group.day}</h3>
                   <ul>
@@ -209,9 +242,7 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
               ))}
             </ol>
           )}
-          {user.timeline.length >= 150 && (
-            <p className="muted small">Showing the latest 150 events.</p>
-          )}
+          {user.timeline.total > 0 && pager('timeline', user.timeline.total)}
         </Card>
 
         <div className="stack">
@@ -381,6 +412,7 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
           </Card>
 
           <Card
+            id="devices"
             title="Devices"
             description="Each install of the app, as the app last reported it (#29)"
             flush
@@ -389,140 +421,157 @@ export default async function UserPage({ params }: { params: Promise<{ id: strin
               <EmptyState title="Device info isn't recorded on this database yet">
                 The device-info migration hasn't been applied here.
               </EmptyState>
-            ) : user.devices.length === 0 ? (
+            ) : user.devices.total === 0 ? (
               <EmptyState title="No device info yet">
                 The app records it on its next launch, once she has a build that includes device
                 info.
               </EmptyState>
             ) : (
-              <ul className="list">
-                {user.devices.map((device) => (
-                  <li key={device.install_id} className="list-row">
-                    <span>
-                      <strong>{deviceLabel(device)}</strong>{' '}
-                      {device.signed_out_at ? (
-                        <Badge
-                          tone="neutral"
-                          title={formatDateTime(device.signed_out_at, timeZone)}
-                        >
-                          signed out
-                        </Badge>
-                      ) : null}
-                      {!device.usage_sharing ? (
-                        <Badge
-                          tone="neutral"
-                          title="Share usage data is off: model, OS and locale are not kept"
-                        >
-                          sharing off
-                        </Badge>
-                      ) : null}
-                      <span className="muted small block">
-                        {[
-                          platformLabel(device.platform),
-                          device.device_type,
-                          `app ${appVersionLabel(device.app_version, device.app_build)}`,
-                          device.locale,
-                          device.timezone,
-                          `push: ${pushPermissionLabel(device.push_permission).toLowerCase()}`,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
+              <>
+                <ul className="list">
+                  {user.devices.rows.map((device) => (
+                    <li key={device.install_id} className="list-row">
+                      <span>
+                        <strong>{deviceLabel(device)}</strong>{' '}
+                        {device.signed_out_at ? (
+                          <Badge
+                            tone="neutral"
+                            title={formatDateTime(device.signed_out_at, timeZone)}
+                          >
+                            signed out
+                          </Badge>
+                        ) : null}
+                        {!device.usage_sharing ? (
+                          <Badge
+                            tone="neutral"
+                            title="Share usage data is off: model, OS and locale are not kept"
+                          >
+                            sharing off
+                          </Badge>
+                        ) : null}
+                        <span className="muted small block">
+                          {[
+                            platformLabel(device.platform),
+                            device.device_type,
+                            `app ${appVersionLabel(device.app_version, device.app_build)}`,
+                            device.locale,
+                            device.timezone,
+                            `push: ${pushPermissionLabel(device.push_permission).toLowerCase()}`,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                        <span className="muted small block">
+                          app first opened {formatDate(device.install_first_seen_at, timeZone)} ·
+                          signed in since {formatDate(device.first_seen_at, timeZone)}
+                          {device.other_accounts > 0
+                            ? ` · ${formatNumber(device.other_accounts)} other account${device.other_accounts === 1 ? '' : 's'} on this install`
+                            : ''}{' '}
+                          · install <span className="mono">{device.install_id.slice(0, 8)}</span>
+                        </span>
                       </span>
-                      <span className="muted small block">
-                        app first opened {formatDate(device.install_first_seen_at, timeZone)} ·
-                        signed in since {formatDate(device.first_seen_at, timeZone)}
-                        {device.other_accounts > 0
-                          ? ` · ${formatNumber(device.other_accounts)} other account${device.other_accounts === 1 ? '' : 's'} on this install`
-                          : ''}{' '}
-                        · install <span className="mono">{device.install_id.slice(0, 8)}</span>
+                      <span className="list-meta muted">
+                        seen <Time iso={device.last_seen_at} timeZone={timeZone} now={now} />
                       </span>
-                    </span>
-                    <span className="list-meta muted">
-                      seen <Time iso={device.last_seen_at} timeZone={timeZone} now={now} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-
-          <Card title="Sign-in sessions" description="Current Supabase sessions" flush>
-            {user.sessions.length === 0 ? (
-              <EmptyState title="No active sessions">Signed out on every device.</EmptyState>
-            ) : (
-              <ul className="list">
-                {user.sessions.map((session) => (
-                  <li key={session.id} className="list-row">
-                    <span>
-                      <strong>{deviceFromUserAgent(session.user_agent)}</strong>
-                      <span className="muted small block">
-                        since {formatDate(session.created_at, timeZone)}
-                      </span>
-                    </span>
-                    <span className="list-meta muted">
-                      seen <Time iso={session.last_seen_at} timeZone={timeZone} now={now} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
+                    </li>
+                  ))}
+                </ul>
+                {pager('devices', user.devices.total)}
+              </>
             )}
           </Card>
 
           <Card
-            title="Recent generation jobs"
+            id="sessions"
+            title="Sign-in sessions"
+            description="Current Supabase sessions, newest first"
+            flush
+          >
+            {user.sessions.total === 0 ? (
+              <EmptyState title="No active sessions">Signed out on every device.</EmptyState>
+            ) : (
+              <>
+                <ul className="list">
+                  {user.sessions.rows.map((session) => (
+                    <li key={session.id} className="list-row">
+                      <span>
+                        <strong>{deviceFromUserAgent(session.user_agent)}</strong>
+                        <span className="muted small block">
+                          since {formatDate(session.created_at, timeZone)}
+                        </span>
+                      </span>
+                      <span className="list-meta muted">
+                        seen <Time iso={session.last_seen_at} timeZone={timeZone} now={now} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {pager('sessions', user.sessions.total)}
+              </>
+            )}
+          </Card>
+
+          <Card
+            id="jobs"
+            title="Generation jobs"
             description={
               latestDevice
-                ? `Latest 20, cron-made included · on ${deviceLabel(latestDevice)}, app ${appVersionLabel(latestDevice.app_version, latestDevice.app_build)}`
-                : 'Latest 20, cron-made included'
+                ? `Newest first, cron-made included · on ${deviceLabel(latestDevice)}, app ${appVersionLabel(latestDevice.app_version, latestDevice.app_build)}`
+                : 'Newest first, cron-made included'
             }
             flush
           >
-            {user.jobs.length === 0 ? (
+            {user.jobs.total === 0 ? (
               <EmptyState title="No jobs" />
             ) : (
-              <div className="table-wrap">
-                <table className="table table-compact">
-                  <thead>
-                    <tr>
-                      <th scope="col">Artifact</th>
-                      <th scope="col">Status</th>
-                      <th scope="col" className="num">
-                        Took
-                      </th>
-                      <th scope="col">When</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {user.jobs.map((job) => (
-                      <tr key={job.id} title={job.error ?? undefined}>
-                        <td>{job.artifact.replaceAll('_', ' ')}</td>
-                        <td>
-                          <Badge tone={JOB_TONE[job.status] ?? 'neutral'}>
-                            {job.status.replaceAll('_', ' ')}
-                          </Badge>
-                          {job.attempt > 1 && <span className="muted small"> ×{job.attempt}</span>}
-                          {job.status !== 'succeeded' && user.devices?.length
-                            ? (() => {
-                                // The install she was most likely on when the job was made (#30).
-                                const device = deviceAt(user.devices, job.created_at);
-                                return device ? (
-                                  <span className="muted small block">
-                                    {deviceLabel(device)} · app{' '}
-                                    {appVersionLabel(device.app_version, device.app_build)}
-                                  </span>
-                                ) : null;
-                              })()
-                            : null}
-                        </td>
-                        <td className="num">{formatDuration(job.latency_ms)}</td>
-                        <td className="nowrap muted">
-                          <Time iso={job.created_at} timeZone={timeZone} now={now} />
-                        </td>
+              <>
+                <div className="table-wrap">
+                  <table className="table table-compact">
+                    <thead>
+                      <tr>
+                        <th scope="col">Artifact</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" className="num">
+                          Took
+                        </th>
+                        <th scope="col">When</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody>
+                      {user.jobs.rows.map((job) => (
+                        <tr key={job.id} title={job.error ?? undefined}>
+                          <td>{job.artifact.replaceAll('_', ' ')}</td>
+                          <td>
+                            <Badge tone={JOB_TONE[job.status] ?? 'neutral'}>
+                              {job.status.replaceAll('_', ' ')}
+                            </Badge>
+                            {job.attempt > 1 && (
+                              <span className="muted small"> ×{job.attempt}</span>
+                            )}
+                            {job.status !== 'succeeded' && user.recentDevices?.length
+                              ? (() => {
+                                  // The install she was most likely on when the job was made (#30).
+                                  const device = deviceAt(user.recentDevices, job.created_at);
+                                  return device ? (
+                                    <span className="muted small block">
+                                      {deviceLabel(device)} · app{' '}
+                                      {appVersionLabel(device.app_version, device.app_build)}
+                                    </span>
+                                  ) : null;
+                                })()
+                              : null}
+                          </td>
+                          <td className="num">{formatDuration(job.latency_ms)}</td>
+                          <td className="nowrap muted">
+                            <Time iso={job.created_at} timeZone={timeZone} now={now} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {pager('jobs', user.jobs.total)}
+              </>
             )}
           </Card>
         </div>

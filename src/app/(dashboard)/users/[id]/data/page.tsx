@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
+import { Pagination } from '@/components/pagination';
 import { Avatar, Badge, Card, EmptyState, KeyValues, PlanBadge, Time } from '@/components/ui';
 import { requireAdmin } from '@/lib/auth';
 import { formatDate, formatDateTime, formatDuration, formatNumber } from '@/lib/format';
@@ -12,8 +13,14 @@ import {
   type AnswerRow,
   type FormattedAnswer,
 } from '@/lib/onboarding';
-import { isUuid } from '@/lib/params';
-import { getUserData, USER_DATA_LIMITS } from '@/lib/queries';
+import {
+  isUuid,
+  parseUserDataParams,
+  type RawSearchParams,
+  type UserDataList,
+  type UserDataPages,
+} from '@/lib/params';
+import { getUserData } from '@/lib/queries';
 
 import { UserTabs } from '../user-tabs';
 
@@ -86,19 +93,40 @@ function AnswerCell({ row }: { row: AnswerRow }) {
   );
 }
 
-function capped(count: number, limit: number) {
-  return count >= limit ? `latest ${formatNumber(limit)}` : formatNumber(count);
+/** Every list's current page, minus the defaults, so paging one list keeps the others (#64). */
+function pageParams(pages: UserDataPages): Record<string, number | undefined> {
+  return Object.fromEntries(
+    Object.entries(pages).map(([key, page]) => [key, page === 1 ? undefined : page]),
+  );
 }
 
-export default async function UserDataPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function UserDataPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<RawSearchParams>;
+}) {
   await requireAdmin();
   const { id } = await params;
-  const data = await getUserData(id);
+  const pages = parseUserDataParams(await searchParams);
+  const data = await getUserData(id, pages);
   if (!data) notFound();
 
   const { header, profile, timeZone } = data;
   const now = Date.parse(data.generatedAt);
-  const answers = groupAnswers(data.answers);
+  const answers = groupAnswers(data.answers.rows);
+  const pager = (list: UserDataList, total: number) => (
+    <Pagination
+      page={pages[list]}
+      pageSize={data.pageSize}
+      total={total}
+      basePath={`/users/${header.id}/data`}
+      params={pageParams(pages)}
+      paramKey={list}
+      anchor={list}
+    />
+  );
   const displayName = header.name?.trim() || header.email || 'No name';
 
   return (
@@ -139,15 +167,16 @@ export default async function UserDataPage({ params }: { params: Promise<{ id: s
       <UserTabs id={header.id} active="data" />
 
       <Card
-        title="Onboarding answers"
+        id="answers"
+        title={`Onboarding answers · ${formatNumber(data.answers.total)}`}
         description={
           header.onboarding_completed_at
-            ? `Finished ${formatDateTime(header.onboarding_completed_at, timeZone)} · latest answer per question, in flow order`
-            : 'Not finished yet · latest answer per question, in flow order'
+            ? `Finished ${formatDateTime(header.onboarding_completed_at, timeZone)} · latest answer per question on this page, in flow order`
+            : 'Not finished yet · latest answer per question on this page, in flow order'
         }
         flush
       >
-        {answers.length === 0 ? (
+        {data.answers.total === 0 ? (
           <EmptyState title="No answers recorded" />
         ) : (
           <div className="table-wrap">
@@ -200,6 +229,7 @@ export default async function UserDataPage({ params }: { params: Promise<{ id: s
             </table>
           </div>
         )}
+        {data.answers.total > 0 && pager('answers', data.answers.total)}
       </Card>
 
       <div className="grid grid-2">
@@ -295,15 +325,16 @@ export default async function UserDataPage({ params }: { params: Promise<{ id: s
       </div>
 
       <Card
-        title={`Living memory · ${capped(data.memories.length, USER_DATA_LIMITS.memories)}`}
+        id="memories"
+        title={`Living memory · ${formatNumber(data.memories.total)}`}
         description="What Aura remembers about her, newest first"
         flush
       >
-        {data.memories.length === 0 ? (
+        {data.memories.total === 0 ? (
           <EmptyState title="No memories yet" />
         ) : (
           <ul className="list">
-            {data.memories.map((m) => (
+            {data.memories.rows.map((m) => (
               <li key={m.id} className="list-row list-row-top">
                 <span>
                   {m.content}
@@ -324,18 +355,21 @@ export default async function UserDataPage({ params }: { params: Promise<{ id: s
             ))}
           </ul>
         )}
+        {data.memories.total > 0 && pager('memories', data.memories.total)}
       </Card>
 
       <div className="grid grid-2">
         <Card
-          title={`Gratitude journal · ${capped(data.gratitude.length, USER_DATA_LIMITS.gratitude)}`}
+          id="gratitude"
+          title={`Gratitude journal · ${formatNumber(data.gratitude.total)}`}
+          description="Newest first"
           flush
         >
-          {data.gratitude.length === 0 ? (
+          {data.gratitude.total === 0 ? (
             <EmptyState title="No entries" />
           ) : (
             <ul className="list">
-              {data.gratitude.map((g) => (
+              {data.gratitude.rows.map((g) => (
                 <li key={g.id} className="list-row list-row-top">
                   <span>
                     {g.entry}
@@ -348,18 +382,20 @@ export default async function UserDataPage({ params }: { params: Promise<{ id: s
               ))}
             </ul>
           )}
+          {data.gratitude.total > 0 && pager('gratitude', data.gratitude.total)}
         </Card>
 
         <Card
-          title={`Affirmations · ${capped(data.affirmations.length, USER_DATA_LIMITS.affirmations)}`}
+          id="affirmations"
+          title={`Affirmations · ${formatNumber(data.affirmations.total)}`}
           description="Saved first, then the ones she has seen"
           flush
         >
-          {data.affirmations.length === 0 ? (
+          {data.affirmations.total === 0 ? (
             <EmptyState title="None seen yet" />
           ) : (
             <ul className="list">
-              {data.affirmations.map((a) => (
+              {data.affirmations.rows.map((a) => (
                 <li key={a.id} className="list-row list-row-top">
                   <span>
                     {a.text}
@@ -373,19 +409,21 @@ export default async function UserDataPage({ params }: { params: Promise<{ id: s
               ))}
             </ul>
           )}
+          {data.affirmations.total > 0 && pager('affirmations', data.affirmations.total)}
         </Card>
       </div>
 
       <Card
-        title={`Moments · ${capped(data.moments.length, USER_DATA_LIMITS.moments)}`}
-        description="Letters, dailies and manifests written for her · open one to read it"
+        id="moments"
+        title={`Moments · ${formatNumber(data.moments.total)}`}
+        description="Letters, dailies and manifests written for her, newest first · open one to read it"
         flush
       >
-        {data.moments.length === 0 ? (
+        {data.moments.total === 0 ? (
           <EmptyState title="No moments" />
         ) : (
           <ul className="list">
-            {data.moments.map((m) => (
+            {data.moments.rows.map((m) => (
               <li key={m.id} className="list-row list-row-top">
                 <details className="moment">
                   <summary>
@@ -419,6 +457,7 @@ export default async function UserDataPage({ params }: { params: Promise<{ id: s
             ))}
           </ul>
         )}
+        {data.moments.total > 0 && pager('moments', data.moments.total)}
       </Card>
     </>
   );

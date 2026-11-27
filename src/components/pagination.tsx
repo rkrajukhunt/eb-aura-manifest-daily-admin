@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
 import { formatNumber } from '@/lib/format';
-import { withParams } from '@/lib/params';
+import { pageRange, withParams } from '@/lib/params';
 
 export function Pagination({
   page,
@@ -9,20 +9,25 @@ export function Pagination({
   total,
   basePath,
   params,
+  paramKey = 'page',
+  anchor,
 }: {
   page: number;
   pageSize: number;
   total: number;
   basePath: string;
   params: Record<string, string | number | boolean | undefined>;
+  /** URL param holding this list's page, when a page has several lists (#64). */
+  paramKey?: string;
+  /** Element id to land on after paging, so a list lower on the page stays in view. */
+  anchor?: string;
 }) {
-  const pages = Math.max(1, Math.ceil(total / pageSize));
   // A stale or hand-edited URL can point past the end; say so and offer the
   // last real page instead of printing a nonsense range like "401–8 of 8".
-  const pastEnd = total > 0 && page > pages;
-  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(total, page * pageSize);
-  const href = (p: number) => `${basePath}${withParams(params, { page: p === 1 ? undefined : p })}`;
+  const { from, to, pages, pastEnd } = pageRange(page, total, pageSize);
+  const hash = anchor ? '#' + anchor : '';
+  const href = (p: number) =>
+    `${basePath}${withParams(params, { [paramKey]: p === 1 ? undefined : p })}${hash}`;
 
   return (
     <nav className="pagination" aria-label="Pagination">
@@ -31,7 +36,7 @@ export function Pagination({
           ? 'No results'
           : pastEnd
             ? `Past the last page · ${formatNumber(total)} total`
-            : `${formatNumber(from)}–${formatNumber(to)} of ${formatNumber(total)}`}
+            : `Showing ${formatNumber(from)}–${formatNumber(to)} of ${formatNumber(total)}`}
       </span>
       <span className="pagination-links">
         {page > 1 ? (
