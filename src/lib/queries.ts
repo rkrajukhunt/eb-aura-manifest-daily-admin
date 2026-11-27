@@ -712,6 +712,14 @@ export interface DeviceRow {
   signed_out_at: string | null;
   /** Other accounts that have signed in on this install (a shared or handed-down phone). */
   other_accounts: number;
+  /** Place among ALL her installs by last seen, 1 = newest (#55; not just this page). */
+  seen_rank: number;
+  /**
+   * She has a newer install on the same platform and model: probably a
+   * reinstall (#55). Never true without a model ("Share usage data" off), so
+   * two unnamed phones aren't mistaken for one.
+   */
+  replaced: boolean;
 }
 
 /** One page of a list, plus the full row count for the pager (#64). */
@@ -786,6 +794,16 @@ async function deviceRows(query: QueryFn, id: string, page: number): Promise<Pag
             ud.first_seen_at, ud.last_seen_at, ud.signed_out_at,
             (select count(*)::int from public.user_devices o
               where o.install_id = i.install_id and o.user_id <> ud.user_id) as other_accounts,
+            (row_number() over (order by ud.last_seen_at desc, ud.install_id))::int as seen_rank,
+            exists (
+              select 1 from public.user_devices n
+                join public.app_installs ni on ni.install_id = n.install_id
+               where n.user_id = ud.user_id
+                 and n.install_id <> ud.install_id
+                 and ni.platform = i.platform
+                 and ni.device_model = i.device_model
+                 and ni.first_seen_at > i.first_seen_at
+            ) as replaced,
             count(*) over ()::int as total
        from public.user_devices ud
        join public.app_installs i on i.install_id = ud.install_id

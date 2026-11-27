@@ -22,7 +22,9 @@ import {
   appVersionLabel,
   deviceAt,
   deviceLabel,
+  deviceStatus,
   platformLabel,
+  STALE_DEVICE_DAYS,
   pushPermissionLabel,
 } from '@/lib/devices';
 import {
@@ -445,24 +447,12 @@ export default async function UserPage({
                     <li key={device.install_id} className="list-row">
                       <span>
                         <strong>{deviceLabel(device)}</strong>{' '}
-                        {user.devices &&
-                        user.devices.total > 1 &&
-                        device.install_id === latestDevice?.install_id ? (
-                          <Badge
-                            tone="success"
-                            title="The install she was seen on most recently. An uninstalled phone can't report it was removed, so older installs aren't marked signed out."
-                          >
-                            latest
-                          </Badge>
-                        ) : null}
-                        {device.signed_out_at ? (
-                          <Badge
-                            tone="neutral"
-                            title={formatDateTime(device.signed_out_at, timeZone)}
-                          >
-                            signed out
-                          </Badge>
-                        ) : null}
+                        <DeviceStatusBadge
+                          status={deviceStatus(device, now)}
+                          signedOutAt={device.signed_out_at}
+                          timeZone={timeZone}
+                          showLatest={(user.devices?.total ?? 0) > 1}
+                        />
                         {!device.usage_sharing ? (
                           <Badge
                             tone="neutral"
@@ -724,4 +714,58 @@ function AiUsageCard({
       )}
     </Card>
   );
+}
+
+/**
+ * Latest (#60) / signed out / probably uninstalled (#55). Uninstalling is never
+ * reported, so a reinstall's old row is flagged here rather than shown as a
+ * second signed-in phone.
+ */
+function DeviceStatusBadge({
+  status,
+  signedOutAt,
+  timeZone,
+  showLatest,
+}: {
+  status: ReturnType<typeof deviceStatus>;
+  signedOutAt: string | null;
+  timeZone: string;
+  /** "latest" only means something next to other installs (#60). */
+  showLatest: boolean;
+}) {
+  switch (status.kind) {
+    case 'current':
+      return showLatest ? (
+        <Badge
+          tone="success"
+          title="The install she was seen on most recently, still signed in. Older installs she reinstalled over or hasn't opened for a while are marked probably uninstalled."
+        >
+          latest
+        </Badge>
+      ) : null;
+    case 'signed_out':
+      return (
+        <Badge
+          tone="neutral"
+          {...(signedOutAt ? { title: formatDateTime(signedOutAt, timeZone) } : {})}
+        >
+          signed out
+        </Badge>
+      );
+    case 'probably_uninstalled':
+      return (
+        <Badge
+          tone="neutral"
+          title={
+            status.reason === 'replaced'
+              ? 'A newer install on the same phone model replaced it (a reinstall). Uninstalling is never reported, so it still looks signed in.'
+              : `Not seen for over ${STALE_DEVICE_DAYS} days. Uninstalled, or the app hasn't been opened since.`
+          }
+        >
+          probably uninstalled
+        </Badge>
+      );
+    default:
+      return null;
+  }
 }

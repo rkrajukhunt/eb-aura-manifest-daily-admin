@@ -6,6 +6,7 @@ import {
   compareVersions,
   deviceAt,
   deviceLabel,
+  deviceStatus,
   normalizeVersion,
   platformLabel,
   pushPermissionLabel,
@@ -121,5 +122,40 @@ describe('topWithOther', () => {
 
   it('leaves a short list alone', () => {
     assert.equal(topWithOther([{ value: 'iOS 18.1', users: 1 }], 8).length, 1);
+  });
+});
+
+describe('deviceStatus (#55)', () => {
+  const NOW = Date.parse('2026-11-27T12:00:00Z');
+  const base = {
+    signed_out_at: null,
+    last_seen_at: '2026-11-27T11:00:00Z',
+    seen_rank: 1,
+    replaced: false,
+  };
+
+  it('calls the newest install, still signed in, the current device', () => {
+    assert.deepEqual(deviceStatus(base, NOW), { kind: 'current' });
+  });
+
+  it('says signed out when she signed out, whatever else is true', () => {
+    const row = { ...base, signed_out_at: '2026-11-27T10:00:00Z', replaced: true };
+    assert.deepEqual(deviceStatus(row, NOW), { kind: 'signed_out' });
+  });
+
+  it('flags an install replaced by a newer one on the same model (a reinstall)', () => {
+    const row = { ...base, seen_rank: 2, replaced: true };
+    assert.deepEqual(deviceStatus(row, NOW), { kind: 'probably_uninstalled', reason: 'replaced' });
+  });
+
+  it('flags an install not seen for 30 days, even her newest one', () => {
+    const row = { ...base, last_seen_at: '2026-10-27T11:00:00Z' };
+    assert.deepEqual(deviceStatus(row, NOW), { kind: 'probably_uninstalled', reason: 'stale' });
+    const recent = { ...base, last_seen_at: '2026-10-29T12:00:00Z' };
+    assert.deepEqual(deviceStatus(recent, NOW), { kind: 'current' });
+  });
+
+  it('leaves an older install that is still in use unlabelled (a second phone)', () => {
+    assert.deepEqual(deviceStatus({ ...base, seen_rank: 2 }, NOW), { kind: 'other' });
   });
 });

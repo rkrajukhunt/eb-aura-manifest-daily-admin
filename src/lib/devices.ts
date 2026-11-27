@@ -131,3 +131,47 @@ export function topWithOther<T extends { value: string | null; users: number }>(
   const rest = sorted.slice(limit).reduce((sum, row) => sum + row.users, 0);
   return [...head, { value: 'Other', users: rest }];
 }
+
+/** An install not seen for this long is flagged "probably uninstalled" (#55). */
+export const STALE_DEVICE_DAYS = 30;
+
+export type DeviceStatus =
+  /** Her most recently seen install, still signed in and seen lately. */
+  | { kind: 'current' }
+  /** She signed out on it (the app called `mark_device_signed_out`). */
+  | { kind: 'signed_out' }
+  /**
+   * Still looks signed in, but uninstalling never tells us: a newer install on
+   * the same phone model replaced it, or it hasn't been seen for weeks.
+   */
+  | { kind: 'probably_uninstalled'; reason: 'replaced' | 'stale' }
+  /** An older install still in use, e.g. a second phone or a tablet. */
+  | { kind: 'other' };
+
+/**
+ * What an install's row means for support (#55). A reinstall makes a new
+ * install id, and an uninstall is never reported, so the old row would
+ * otherwise look like a second signed-in phone forever.
+ *
+ * `seen_rank` is the install's place among ALL her installs by last seen
+ * (1 = newest), and `replaced` whether she has a newer install on the same
+ * platform and model; both come from the SQL, so they hold across pages.
+ */
+export function deviceStatus(
+  device: {
+    signed_out_at: string | null;
+    last_seen_at: string;
+    seen_rank: number;
+    replaced: boolean;
+  },
+  now: number,
+  staleDays: number = STALE_DEVICE_DAYS,
+): DeviceStatus {
+  if (device.signed_out_at) return { kind: 'signed_out' };
+  if (device.replaced) return { kind: 'probably_uninstalled', reason: 'replaced' };
+  const seen = Date.parse(device.last_seen_at);
+  if (Number.isFinite(seen) && now - seen > staleDays * 24 * 60 * 60 * 1000) {
+    return { kind: 'probably_uninstalled', reason: 'stale' };
+  }
+  return device.seen_rank === 1 ? { kind: 'current' } : { kind: 'other' };
+}
