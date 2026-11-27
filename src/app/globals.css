@@ -648,6 +648,84 @@ code {
   background: var(--ink);
 }
 
+.card-inline {
+  margin: 0;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Stacked columns (#37). Categorical slots from the dataviz reference palette,
+   validated on this panel's surfaces (light #ffffff, dark #211e15). Slot 0 is
+   the neutral "Other". A 2px card-coloured gap separates segments. */
+.chart-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  min-height: 0;
+}
+
+.chart-seg {
+  min-height: 2px;
+  flex-basis: 0;
+}
+
+.chart-seg:first-child {
+  border-radius: 4px 4px 0 0;
+}
+
+.chart-col:hover .chart-seg {
+  filter: brightness(0.92);
+}
+
+.chart-legend-wrap {
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.series-0 {
+  background: var(--olive);
+}
+.series-1 {
+  background: #257de0;
+}
+.series-2 {
+  background: #f47230;
+}
+.series-3 {
+  background: #00b894;
+}
+.series-4 {
+  background: #f2a600;
+}
+.series-5 {
+  background: #ee7fac;
+}
+.series-6 {
+  background: #008a17;
+}
+
+@media (prefers-color-scheme: dark) {
+  .series-1 {
+    background: #338ced;
+  }
+  .series-2 {
+    background: #e76624;
+  }
+  .series-3 {
+    background: #00a888;
+  }
+  .series-4 {
+    background: #d28e05;
+  }
+  .series-5 {
+    background: #e24d8b;
+  }
+  .series-6 {
+    background: #0aac23;
+  }
+}
+
 .barlist {
   display: flex;
   flex-direction: column;

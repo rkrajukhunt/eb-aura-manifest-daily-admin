@@ -138,3 +138,103 @@ export function BarList({
     </ul>
   );
 }
+
+export interface StackSeries {
+  key: string;
+  label: string;
+  /** Categorical colour slot 1–6 (validated light and dark); 0 = neutral "Other". */
+  slot: number;
+}
+
+export interface StackColumn {
+  key: string;
+  /** Axis label; empty string to leave a tick blank. */
+  label: string;
+  /** Full description for the tooltip and the hidden table. */
+  title: string;
+  segments: { key: string; value: number }[];
+  total: number;
+}
+
+/**
+ * Columns stacked by series (cost per day by artifact, tokens by kind). Colour
+ * follows the series, never its rank; a legend is always shown and every
+ * segment has its own tooltip. The numbers are also in a visually hidden table.
+ */
+export function StackedColumnChart({
+  data,
+  series,
+  format,
+  caption,
+}: {
+  data: StackColumn[];
+  series: StackSeries[];
+  format: (value: number) => string;
+  caption: string;
+}) {
+  const max = Math.max(0, ...data.map((d) => d.total));
+  const scaleMax = max > 0 ? max : 1;
+  const labels = new Map(series.map((s) => [s.key, s]));
+
+  return (
+    <figure className="chart">
+      <div className="chart-scale" aria-hidden>
+        <span>{max > 0 ? format(max) : ''}</span>
+        <span>{max > 0 ? format(max / 2) : ''}</span>
+        <span>0</span>
+      </div>
+      <div className="chart-plot" aria-hidden>
+        {data.map((d) => (
+          <div key={d.key} className="chart-col" title={`${d.title}: ${format(d.total)}`}>
+            <div className="chart-bar-track">
+              <div className="chart-stack" style={{ height: `${(d.total / scaleMax) * 100}%` }}>
+                {[...d.segments].reverse().map((s) => (
+                  <div
+                    key={s.key}
+                    className={`chart-seg series-${labels.get(s.key)?.slot ?? 0}`}
+                    // Shares, not raw values: flex-grow under 1 in total leaves space unfilled.
+                    style={{ flexGrow: d.total > 0 ? s.value / d.total : 0 }}
+                    title={`${d.title} · ${labels.get(s.key)?.label ?? s.key}: ${format(s.value)}`}
+                  />
+                ))}
+              </div>
+            </div>
+            <span className="chart-tick">{d.label}</span>
+          </div>
+        ))}
+      </div>
+      <figcaption className="chart-legend chart-legend-wrap">
+        {series.map((s) => (
+          <span key={s.key} className="legend-item">
+            <span className={`legend-swatch series-${s.slot}`} /> {s.label}
+          </span>
+        ))}
+      </figcaption>
+      <table className="sr-only">
+        <caption>{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Day</th>
+            {series.map((s) => (
+              <th key={s.key} scope="col">
+                {s.label}
+              </th>
+            ))}
+            <th scope="col">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((d) => (
+            <tr key={d.key}>
+              <th scope="row">{d.title}</th>
+              {series.map((s) => (
+                <td key={s.key}>{format(d.segments.find((x) => x.key === s.key)?.value ?? 0)}</td>
+              ))}
+              <td>{format(d.total)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </figure>
+  );
+}

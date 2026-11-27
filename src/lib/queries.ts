@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { activityUnionSql, SYSTEM_ACTION_KEYS } from './activity';
+import type { AiUsageParams, DailyArtifactCost, DailyTokens } from './ai-usage';
 import type { AppConfigRow, Platform } from './app-config';
 import { cachedQuery, hasCachedQuery } from './cache';
 import { topWithOther, versionArraySql } from './devices';
@@ -1650,6 +1651,428 @@ export async function getUserData(
             created_at: toIso(a.created_at),
           })),
         },
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// AI usage (#37): LLM tokens, cost and failures from llm_usage (#32)
+// ---------------------------------------------------------------------------
+
+/**
+ * A user who is not a customer: internal account or store sandbox purchase —
+ * the same rule as the "Test" plan (#14). Over a uuid column expression.
+ */
+function testAccountSql(userCol: string): string {
+  return `(exists (select 1 from public.internal_accounts ia where ia.user_id = ${userCol})
+        or exists (select 1 from public.subscription_state ts where ts.user_id = ${userCol} and ts.is_sandbox))`;
+}
+
+/** numeric / bigint arrive as strings from jsonb or pg; null stays null. */
+function num(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function numOrNull(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+export interface AiTotals {
+  calls: number;
+  failed: number;
+  input: number;
+  cached: number;
+  cacheWrite: number;
+  output: number;
+  reasoning: number;
+  total: number;
+  cost: number;
+  avgLatencyMs: number | null;
+}
+
+export interface AiBreakdownRow {
+  key: string;
+  calls: number;
+  failed: number;
+  input: number;
+  cached: number;
+  output: number;
+  reasoning: number;
+  cost: number;
+  /** Successful calls only: failures are listed separately. */
+  p50Ms: number | null;
+  p95Ms: number | null;
+}
+
+export interface AiFailure {
+  id: string;
+  at: string;
+  artifact: string;
+  model: string;
+  error_code: string | null;
+  latency_ms: number;
+  user_id: string | null;
+}
+
+export interface AiTopUser {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  is_test: boolean;
+  calls: number;
+  tokens: number;
+  cost: number;
+}
+
+export interface AiUsage {
+  available: true;
+  generatedAt: string;
+  params: AiUsageParams;
+  totals: AiTotals;
+  /** Distinct active people in the range (test accounts per the toggle). */
+  activeUsers: number;
+  /** Cost of calls for those same people (and deleted accounts), for cost per active user. */
+  scopedCost: number;
+  dailyCost: DailyArtifactCost[];
+  dailyTokens: DailyTokens[];
+  byArtifact: AiBreakdownRow[];
+  byModel: AiBreakdownRow[];
+  errorCodes: { code: string; calls: number }[];
+  recentFailures: AiFailure[];
+  topUsers: AiTopUser[];
+  unpriced: { model: string; calls: number }[];
+  /** Artifacts and models seen in the last 90 days, for the filter menus. */
+  options: { artifacts: string[]; models: string[] };
+}
+
+export type AiUsageResult = AiUsage | { available: false };
+
+const LLM_USAGE_TABLE = 'public.llm_usage';
+
+/**
+ * Everything on the AI usage page, in one read-only snapshot. Range totals
+ * and charts come from `llm_usage_daily`; percentiles, failures and per-user
+ * numbers from `llm_usage` (indexed on created_at, user_id, artifact).
+ * `{ available: false }` before migration 20261126010000 is applied.
+ */
+export async function getAiUsage(params: AiUsageParams): Promise<AiUsageResult> {
+  return cachedQuery(`ai-usage:${JSON.stringify(params)}`, () =>
+    readOnly(async (query): Promise<AiUsageResult> => {
+      if (!(await tableExists(query, LLM_USAGE_TABLE))) return { available: false };
+
+      const artifact = params.artifact === 'all' ? null : params.artifact;
+      const model = params.model === 'all' ? null : params.model;
+      // $1 from, $2 to (inclusive UTC days), $3 artifact, $4 model.
+      const base = [params.from, params.to, artifact, model];
+      const viewWhere = `v.day_utc between $1::date and $2::date
+        and ($3::text is null or v.artifact = $3) and ($4::text is null or v.model = $4)`;
+      const rowWhere = `u.created_at >= $1::date::timestamptz and u.created_at < ($2::date + 1)::timestamptz
+        and ($3::text is null or u.artifact = $3) and ($4::text is null or u.model = $4)`;
+      const notTest = params.includeInternal ? 'true' : `not ${testAccountSql('u.user_id')}`;
+
+      const sums = `sum(v.calls)::bigint as calls, sum(v.failed_calls)::bigint as failed,
+        sum(v.input_tokens)::bigint as input, sum(v.cached_input_tokens)::bigint as cached,
+        sum(v.cache_write_tokens)::bigint as cache_write, sum(v.output_tokens)::bigint as output,
+        sum(v.reasoning_tokens)::bigint as reasoning, sum(v.total_tokens)::bigint as total,
+        coalesce(sum(v.cost_usd), 0)::float8 as cost,
+        (sum(v.avg_latency_ms::numeric * v.calls) / nullif(sum(v.calls), 0))::float8 as avg_latency_ms`;
+
+      const [totalsRow] = await query<Record<string, unknown>>(
+        `select ${sums} from public.llm_usage_daily v where ${viewWhere}`,
+        base,
+      );
+
+      const dailyCost = await query<{ day: string; artifact: string; cost: number }>(
+        `select to_char(v.day_utc, 'YYYY-MM-DD') as day, v.artifact, coalesce(sum(v.cost_usd), 0)::float8 as cost
+           from public.llm_usage_daily v where ${viewWhere} group by 1, 2`,
+        base,
+      );
+
+      const dailyTokens = await query<Record<string, unknown>>(
+        `select to_char(v.day_utc, 'YYYY-MM-DD') as day, sum(v.input_tokens)::bigint as input,
+                sum(v.cached_input_tokens)::bigint as cached, sum(v.output_tokens)::bigint as output,
+                sum(v.reasoning_tokens)::bigint as reasoning
+           from public.llm_usage_daily v where ${viewWhere} group by 1`,
+        base,
+      );
+
+      const breakdown = async (column: 'artifact' | 'model'): Promise<AiBreakdownRow[]> => {
+        const rows = await query<Record<string, unknown>>(
+          `with sums as (
+             select v.${column} as key, ${sums}
+               from public.llm_usage_daily v where ${viewWhere} group by 1
+           ),
+           lat as (
+             select u.${column} as key,
+                    percentile_cont(0.5) within group (order by u.latency_ms)::float8 as p50,
+                    percentile_cont(0.95) within group (order by u.latency_ms)::float8 as p95
+               from public.llm_usage u where ${rowWhere} and u.status = 'ok' group by 1
+           )
+           select sums.*, lat.p50, lat.p95 from sums left join lat using (key)
+            order by sums.cost desc, sums.calls desc`,
+          base,
+        );
+        return rows.map((r) => ({
+          key: String(r.key),
+          calls: num(r.calls),
+          failed: num(r.failed),
+          input: num(r.input),
+          cached: num(r.cached),
+          output: num(r.output),
+          reasoning: num(r.reasoning),
+          cost: num(r.cost),
+          p50Ms: numOrNull(r.p50),
+          p95Ms: numOrNull(r.p95),
+        }));
+      };
+      const byArtifact = await breakdown('artifact');
+      const byModel = await breakdown('model');
+
+      const errorCodes = await query<{ code: string; calls: number }>(
+        `select coalesce(u.error_code, 'unknown') as code, count(*)::int as calls
+           from public.llm_usage u where ${rowWhere} and u.status = 'error'
+          group by 1 order by 2 desc, 1`,
+        base,
+      );
+
+      const recentFailures = (
+        await query<AiFailure>(
+          `select u.id::text as id, u.created_at as at, u.artifact, u.model, u.error_code,
+                  u.latency_ms, u.user_id::text as user_id
+             from public.llm_usage u where ${rowWhere} and u.status = 'error'
+            order by u.created_at desc limit 25`,
+          base,
+        )
+      ).map((f) => ({ ...f, at: toIso(f.at) }));
+
+      const topUsers = (
+        await query<Record<string, unknown>>(
+          `select u.user_id::text as user_id, au.email::text as email, p.name,
+                  ${testAccountSql('u.user_id')} as is_test,
+                  count(*)::int as calls, coalesce(sum(u.total_tokens), 0)::bigint as tokens,
+                  coalesce(sum(u.cost_usd), 0)::float8 as cost
+             from public.llm_usage u
+             left join auth.users au on au.id = u.user_id
+             left join public.profiles p on p.user_id = u.user_id
+            where ${rowWhere} and u.user_id is not null and ${notTest}
+            group by u.user_id, au.email, p.name
+            order by cost desc, calls desc
+            limit 10`,
+          base,
+        )
+      ).map((r) => ({
+        user_id: String(r.user_id),
+        email: (r.email as string | null) ?? null,
+        name: (r.name as string | null) ?? null,
+        is_test: Boolean(r.is_test),
+        calls: num(r.calls),
+        tokens: num(r.tokens),
+        cost: num(r.cost),
+      }));
+
+      const unpriced = await query<{ model: string; calls: number }>(
+        `select u.model, count(*)::int as calls
+           from public.llm_usage u where ${rowWhere} and u.cost_usd is null
+          group by 1 order by 2 desc`,
+        base,
+      );
+
+      // Active people in the range, by the dashboard's activity definition,
+      // and the LLM cost of those same people. Calls for deleted accounts
+      // (user_id null) are real spend and count in the cost.
+      const activity = activityUnionSql({ sinceParam: 5, includeSystem: false });
+      const [scoped] = await query<{ active_users: number; scoped_cost: number }>(
+        `with active as (
+           select distinct a.user_id
+             from (${activity}) a
+             join auth.users au on au.id = a.user_id
+            where a.at < ($2::date + 1)::timestamptz
+              and ${params.includeInternal ? 'true' : `not ${testAccountSql('a.user_id')}`}
+         )
+         select (select count(*)::int from active) as active_users,
+                (select coalesce(sum(u.cost_usd), 0)::float8 from public.llm_usage u
+                  where ${rowWhere} and (u.user_id is null or ${notTest})) as scoped_cost`,
+        [...base, `${params.from}T00:00:00Z`],
+      );
+
+      const [options] = await query<{ artifacts: string[] | null; models: string[] | null }>(
+        `select array(select distinct artifact from public.llm_usage_daily
+                       where day_utc >= current_date - 90 order by 1) as artifacts,
+                array(select distinct model from public.llm_usage_daily
+                       where day_utc >= current_date - 90 order by 1) as models`,
+      );
+
+      return {
+        available: true,
+        generatedAt: new Date().toISOString(),
+        params,
+        totals: {
+          calls: num(totalsRow?.calls),
+          failed: num(totalsRow?.failed),
+          input: num(totalsRow?.input),
+          cached: num(totalsRow?.cached),
+          cacheWrite: num(totalsRow?.cache_write),
+          output: num(totalsRow?.output),
+          reasoning: num(totalsRow?.reasoning),
+          total: num(totalsRow?.total),
+          cost: num(totalsRow?.cost),
+          avgLatencyMs: numOrNull(totalsRow?.avg_latency_ms),
+        },
+        activeUsers: scoped?.active_users ?? 0,
+        scopedCost: num(scoped?.scoped_cost),
+        dailyCost: dailyCost.map((r) => ({ day: r.day, artifact: r.artifact, cost: num(r.cost) })),
+        dailyTokens: dailyTokens.map((r) => ({
+          day: String(r.day),
+          input: num(r.input),
+          cached: num(r.cached),
+          output: num(r.output),
+          reasoning: num(r.reasoning),
+        })),
+        byArtifact,
+        byModel,
+        errorCodes,
+        recentFailures,
+        topUsers,
+        unpriced,
+        options: { artifacts: options?.artifacts ?? [], models: options?.models ?? [] },
+      };
+    }),
+  );
+}
+
+export interface AiCostSummary {
+  today: number;
+  yesterday: number;
+  last7d: number;
+  calls7d: number;
+  failed7d: number;
+  /** Customers only (test accounts left out), last 7 UTC days. */
+  costPerActiveUser7d: number | null;
+  activeUsers7d: number;
+}
+
+/** The overview card. Null before the llm_usage migration is applied. */
+export async function getAiCostSummary(): Promise<AiCostSummary | null> {
+  return cachedQuery('ai-cost-summary', () =>
+    readOnly(async (query) => {
+      if (!(await tableExists(query, LLM_USAGE_TABLE))) return null;
+      const today = new Date().toISOString().slice(0, 10);
+      const from7 = new Date(Date.now() - 6 * 86_400_000).toISOString().slice(0, 10);
+      const activity = activityUnionSql({ sinceParam: 1, includeSystem: false });
+      const [row] = await query<Record<string, unknown>>(
+        `with active as (
+           select distinct a.user_id from (${activity}) a
+             join auth.users au on au.id = a.user_id
+            where not ${testAccountSql('a.user_id')}
+         )
+         select
+           (select coalesce(sum(cost_usd), 0)::float8 from public.llm_usage_daily where day_utc = $2::date) as today,
+           (select coalesce(sum(cost_usd), 0)::float8 from public.llm_usage_daily where day_utc = $2::date - 1) as yesterday,
+           (select coalesce(sum(cost_usd), 0)::float8 from public.llm_usage_daily where day_utc >= $3::date) as last7d,
+           (select coalesce(sum(calls), 0)::int from public.llm_usage_daily where day_utc >= $3::date) as calls7d,
+           (select coalesce(sum(failed_calls), 0)::int from public.llm_usage_daily where day_utc >= $3::date) as failed7d,
+           (select count(*)::int from active) as active_users,
+           (select coalesce(sum(u.cost_usd), 0)::float8 from public.llm_usage u
+             where u.created_at >= $3::date::timestamptz
+               and (u.user_id is null or not ${testAccountSql('u.user_id')})) as scoped_cost`,
+        [`${from7}T00:00:00Z`, today, from7],
+      );
+      const activeUsers = num(row?.active_users);
+      return {
+        today: num(row?.today),
+        yesterday: num(row?.yesterday),
+        last7d: num(row?.last7d),
+        calls7d: num(row?.calls7d),
+        failed7d: num(row?.failed7d),
+        activeUsers7d: activeUsers,
+        costPerActiveUser7d: activeUsers > 0 ? num(row?.scoped_cost) / activeUsers : null,
+      };
+    }),
+  );
+}
+
+export interface UserAiCall {
+  id: string;
+  at: string;
+  artifact: string;
+  model: string;
+  job_id: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cost_usd: number | null;
+  latency_ms: number;
+  status: string;
+  error_code: string | null;
+}
+
+export interface UserAiTotals {
+  calls: number;
+  failed: number;
+  tokens: number;
+  cost: number;
+}
+
+export interface UserAiUsage {
+  lifetime: UserAiTotals;
+  last30d: UserAiTotals;
+  recent: UserAiCall[];
+}
+
+/** One user's LLM usage for the user page. Null before the migration. */
+export async function getUserAiUsage(id: string): Promise<UserAiUsage | null> {
+  if (!isUuid(id)) return null;
+  return cachedQuery(`user-ai:${id}`, () =>
+    readOnly(async (query) => {
+      if (!(await tableExists(query, LLM_USAGE_TABLE))) return null;
+      const [row] = await query<{
+        lifetime: Record<string, unknown>;
+        last30d: Record<string, unknown>;
+      }>(
+        `select
+           (select json_build_object('calls', count(*), 'failed', count(*) filter (where status = 'error'),
+                   'tokens', coalesce(sum(total_tokens), 0), 'cost', coalesce(sum(cost_usd), 0))
+              from public.llm_usage where user_id = $1::uuid) as lifetime,
+           (select json_build_object('calls', count(*), 'failed', count(*) filter (where status = 'error'),
+                   'tokens', coalesce(sum(total_tokens), 0), 'cost', coalesce(sum(cost_usd), 0))
+              from public.llm_usage where user_id = $1::uuid and created_at >= now() - interval '30 days') as last30d`,
+        [id],
+      );
+      const totals = (t: Record<string, unknown> | undefined): UserAiTotals => ({
+        calls: num(t?.calls),
+        failed: num(t?.failed),
+        tokens: num(t?.tokens),
+        cost: num(t?.cost),
+      });
+      const recent = await query<Record<string, unknown>>(
+        `select id::text as id, created_at as at, artifact, model, job_id::text as job_id,
+                input_tokens, output_tokens, total_tokens, cost_usd::float8 as cost_usd,
+                latency_ms, status, error_code
+           from public.llm_usage where user_id = $1::uuid
+          order by created_at desc limit 20`,
+        [id],
+      );
+      return {
+        lifetime: totals(row?.lifetime),
+        last30d: totals(row?.last30d),
+        recent: recent.map((r) => ({
+          id: String(r.id),
+          at: toIso(String(r.at)),
+          artifact: String(r.artifact),
+          model: String(r.model),
+          job_id: (r.job_id as string | null) ?? null,
+          input_tokens: num(r.input_tokens),
+          output_tokens: num(r.output_tokens),
+          total_tokens: num(r.total_tokens),
+          cost_usd: numOrNull(r.cost_usd),
+          latency_ms: num(r.latency_ms),
+          status: String(r.status),
+          error_code: (r.error_code as string | null) ?? null,
+        })),
       };
     }),
   );

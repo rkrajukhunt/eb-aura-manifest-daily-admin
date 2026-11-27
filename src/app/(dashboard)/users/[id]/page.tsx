@@ -16,6 +16,7 @@ import {
   StatCard,
   Time,
 } from '@/components/ui';
+import { artifactLabel, formatTokens, formatUsd } from '@/lib/ai-usage';
 import { requireAdmin } from '@/lib/auth';
 import {
   appVersionLabel,
@@ -39,7 +40,7 @@ import {
   type UserDetailList,
   type UserDetailPages,
 } from '@/lib/params';
-import { getUser, type TimelineEvent } from '@/lib/queries';
+import { getUser, getUserAiUsage, type TimelineEvent, type UserAiUsage } from '@/lib/queries';
 
 import { UserTabs } from './user-tabs';
 
@@ -120,7 +121,7 @@ export default async function UserPage({
   await requireAdmin();
   const { id } = await params;
   const pages = parseUserDetailParams(await searchParams);
-  const user = await getUser(id, pages);
+  const [user, ai] = await Promise.all([getUser(id, pages), getUserAiUsage(id)]);
   if (!user) notFound();
 
   const { profile, subscription, counts, timeZone } = user;
@@ -539,7 +540,7 @@ export default async function UserPage({
                     </thead>
                     <tbody>
                       {user.jobs.rows.map((job) => (
-                        <tr key={job.id} title={job.error ?? undefined}>
+                        <tr key={job.id} id={`job-${job.id}`} title={job.error ?? undefined}>
                           <td>{job.artifact.replaceAll('_', ' ')}</td>
                           <td>
                             <Badge tone={JOB_TONE[job.status] ?? 'neutral'}>
@@ -576,6 +577,130 @@ export default async function UserPage({
           </Card>
         </div>
       </div>
+
+      <AiUsageCard
+        ai={ai}
+        jobIds={new Set(user.jobs.rows.map((j) => j.id))}
+        timeZone={timeZone}
+        now={now}
+      />
     </>
+  );
+}
+
+/**
+ * Her LLM calls (#37), from llm_usage (#32): totals and the latest 20. Only
+ * what kind of call it was and what it cost, never the content.
+ */
+function AiUsageCard({
+  ai,
+  jobIds,
+  timeZone,
+  now,
+}: {
+  ai: UserAiUsage | null;
+  jobIds: Set<string>;
+  timeZone: string;
+  now: number;
+}) {
+  return (
+    <Card
+      title="AI usage"
+      description="LLM calls made for her · cost at OpenAI list price · latest 20"
+      action={
+        <Link href="/ai-usage" className="link small">
+          All AI usage →
+        </Link>
+      }
+      flush
+    >
+      {!ai ? (
+        <EmptyState title="Not tracked on this database yet">
+          Migration 20261126010000_llm_usage (#32) hasn&apos;t been applied.
+        </EmptyState>
+      ) : (
+        <>
+          <div className="card-inline">
+            <KeyValues
+              items={[
+                {
+                  label: 'Lifetime',
+                  value: `${formatNumber(ai.lifetime.calls)} calls · ${formatTokens(ai.lifetime.tokens)} tokens · ${formatUsd(ai.lifetime.cost)}${ai.lifetime.failed ? ` · ${formatNumber(ai.lifetime.failed)} failed` : ''}`,
+                },
+                {
+                  label: 'Last 30 days',
+                  value: `${formatNumber(ai.last30d.calls)} calls · ${formatTokens(ai.last30d.tokens)} tokens · ${formatUsd(ai.last30d.cost)}${ai.last30d.failed ? ` · ${formatNumber(ai.last30d.failed)} failed` : ''}`,
+                },
+              ]}
+            />
+          </div>
+          {ai.recent.length === 0 ? (
+            <EmptyState title="No LLM calls yet" />
+          ) : (
+            <div className="table-wrap">
+              <table className="table table-compact">
+                <thead>
+                  <tr>
+                    <th scope="col">When</th>
+                    <th scope="col">Artifact</th>
+                    <th scope="col">Model</th>
+                    <th scope="col" className="num">
+                      Tokens in / out
+                    </th>
+                    <th scope="col" className="num">
+                      Cost
+                    </th>
+                    <th scope="col" className="num">
+                      Took
+                    </th>
+                    <th scope="col">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ai.recent.map((call) => (
+                    <tr key={call.id}>
+                      <td className="nowrap muted">
+                        <Time iso={call.at} timeZone={timeZone} now={now} />
+                      </td>
+                      <td>
+                        {call.job_id && jobIds.has(call.job_id) ? (
+                          <a
+                            href={`#job-${call.job_id}`}
+                            className="link-quiet"
+                            title="Jump to the job"
+                          >
+                            {artifactLabel(call.artifact)}
+                          </a>
+                        ) : (
+                          artifactLabel(call.artifact)
+                        )}
+                        {call.job_id && (
+                          <span className="muted small mono block">
+                            job {call.job_id.slice(0, 8)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="mono small">{call.model}</td>
+                      <td className="num nowrap">
+                        {formatNumber(call.input_tokens)} / {formatNumber(call.output_tokens)}
+                      </td>
+                      <td className="num">{formatUsd(call.cost_usd)}</td>
+                      <td className="num">{formatDuration(call.latency_ms)}</td>
+                      <td>
+                        {call.status === 'ok' ? (
+                          <Badge tone="success">ok</Badge>
+                        ) : (
+                          <Badge tone="danger">{call.error_code ?? 'error'}</Badge>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </Card>
   );
 }

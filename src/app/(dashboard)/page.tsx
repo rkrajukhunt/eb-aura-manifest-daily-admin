@@ -18,7 +18,14 @@ import { requireAdmin } from '@/lib/auth';
 import { formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
 import { PLAN_STATUSES } from '@/lib/plan';
 import { platformLabel } from '@/lib/devices';
-import { getDeviceBreakdown, getOverview, type DeviceBreakdown } from '@/lib/queries';
+import { formatUsd } from '@/lib/ai-usage';
+import {
+  getAiCostSummary,
+  getDeviceBreakdown,
+  getOverview,
+  type AiCostSummary,
+  type DeviceBreakdown,
+} from '@/lib/queries';
 
 export const metadata: Metadata = { title: 'Overview' };
 
@@ -50,7 +57,11 @@ function dayLabel(day: string, style: 'short' | 'long'): string {
 
 export default async function OverviewPage() {
   await requireAdmin();
-  const [overview, devices] = await Promise.all([getOverview(), getDeviceBreakdown()]);
+  const [overview, devices, aiCost] = await Promise.all([
+    getOverview(),
+    getDeviceBreakdown(),
+    getAiCostSummary(),
+  ]);
   const { totals, timeZone, recentUsers } = overview;
   const now = Date.parse(overview.generatedAt);
 
@@ -344,6 +355,8 @@ export default async function OverviewPage() {
         </div>
       </div>
 
+      <AiCostCard summary={aiCost} />
+
       <DevicesCard devices={devices} />
 
       <p className="footnote">
@@ -421,6 +434,44 @@ function DevicesCard({ devices }: { devices: DeviceBreakdown | null }) {
               }))}
             />
           </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** LLM spend at a glance (#37), from llm_usage (#32). UTC days. */
+function AiCostCard({ summary }: { summary: AiCostSummary | null }) {
+  return (
+    <Card
+      title="AI cost"
+      description="LLM spend from llm_usage · UTC days"
+      action={
+        <Link href="/ai-usage" className="link small">
+          AI usage →
+        </Link>
+      }
+    >
+      {!summary ? (
+        <EmptyState title="Not tracked on this database yet">
+          Migration 20261126010000_llm_usage (#32) hasn&apos;t been applied.
+        </EmptyState>
+      ) : (
+        <div className="stats">
+          <StatCard label="Today" value={formatUsd(summary.today)} href="/ai-usage?range=today" />
+          <StatCard label="Yesterday" value={formatUsd(summary.yesterday)} />
+          <StatCard
+            label="Last 7 days"
+            value={formatUsd(summary.last7d)}
+            hint={`${formatNumber(summary.calls7d)} calls · ${formatNumber(summary.failed7d)} failed`}
+            href="/ai-usage"
+          />
+          <StatCard
+            label="Per active user · 7 days"
+            value={formatUsd(summary.costPerActiveUser7d)}
+            hint={`${formatNumber(summary.activeUsers7d)} customers active`}
+            tone="gold"
+          />
         </div>
       )}
     </Card>
