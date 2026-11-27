@@ -3,7 +3,7 @@ import Link from 'next/link';
 
 import { Pagination } from '@/components/pagination';
 import { Badge, Card, EmptyState, PageHeader, Time } from '@/components/ui';
-import { AdminApiError, adminApiState, listTestUsers } from '@/lib/admin-api';
+import { AdminApiError, adminApiHost, adminApiState, listTestUsers } from '@/lib/admin-api';
 import { requireAdmin } from '@/lib/auth';
 import { getAdminActions } from '@/lib/queries';
 import {
@@ -11,7 +11,11 @@ import {
   CANDIDATE_PAGE_SIZE,
   FILTER_LABELS,
   parseTestUserParams,
+  problemFrom,
+  SETUP_STEPS,
+  setupGuide,
   type CandidateList,
+  type SetupProblem,
 } from '@/lib/test-users';
 import type { RawSearchParams } from '@/lib/params';
 
@@ -38,6 +42,70 @@ const STATUS_TONES = {
  * team. Lists them, previews what would be removed, and deletes through the
  * backend — this dashboard's own database access stays read-only.
  */
+/**
+ * Why the list can't load, and the setup checklist with the step to do now
+ * highlighted, so whoever opens the page sees exactly what's left.
+ */
+function SetupNotice({
+  problem,
+  detail,
+  problems,
+  host,
+}: {
+  problem: SetupProblem;
+  detail: string | null;
+  problems: string[];
+  host: string | null;
+}) {
+  const guide = setupGuide(problem);
+  const currentIndex = SETUP_STEPS.findIndex((s) => s.id === guide.current);
+  return (
+    <div className="notice notice-warn setup-notice" role="alert">
+      <strong>{guide.title}</strong>
+      <p>
+        {guide.summary}
+        {host && (
+          <>
+            {' '}
+            Backend: <code>{host}</code>.
+          </>
+        )}
+      </p>
+      {problems.length > 0 && (
+        <ul>
+          {problems.map((p) => (
+            <li key={p}>
+              <code>{p}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+      {detail && guide.current === null && <p className="muted">{detail}</p>}
+      {guide.current && (
+        <>
+          <p className="field-label">Setup steps</p>
+          <ol className="setup-steps">
+            {SETUP_STEPS.map((step, i) => (
+              <li
+                key={step.id}
+                className={i === currentIndex ? 'setup-step setup-step-current' : 'setup-step'}
+                aria-current={i === currentIndex ? 'step' : undefined}
+              >
+                <span className="setup-step-title">
+                  Step {i + 1}: {step.title}
+                  {i === currentIndex && <span className="badge badge-ember">Do this now</span>}
+                </span>
+                <span className="field-hint">{step.detail}</span>
+              </li>
+            ))}
+          </ol>
+          <p className="field-hint">Full guide: apps/admin/README.md → “Test users”.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default async function TestUsersPage({
   searchParams,
 }: {
@@ -48,7 +116,8 @@ export default async function TestUsersPage({
   const api = adminApiState();
 
   let list: CandidateList | null = null;
-  let loadError: string | null = null;
+  let problem: SetupProblem | null = api.ok ? null : api.unset ? 'unset' : 'invalid';
+  let detail: string | null = null;
   if (api.ok) {
     try {
       list = await listTestUsers(
@@ -57,8 +126,8 @@ export default async function TestUsersPage({
         (params.page - 1) * CANDIDATE_PAGE_SIZE,
       );
     } catch (error) {
-      loadError =
-        error instanceof AdminApiError ? error.message : 'The test users could not be loaded.';
+      problem = error instanceof AdminApiError ? problemFrom(error.status, error.reason) : 'other';
+      detail = error instanceof AdminApiError ? error.message : null;
     }
   }
 
@@ -89,29 +158,13 @@ export default async function TestUsersPage({
         </ul>
       </div>
 
-      {!api.ok ? (
-        <div className="notice notice-warn" role="alert">
-          <strong>The backend’s admin API isn’t connected.</strong>
-          {api.unset ? (
-            <p>
-              Set <code>ADMIN_API_URL</code> (the backend’s URL) and <code>ADMIN_API_SECRET</code>{' '}
-              in <code>apps/admin/.env.local</code>, set the same <code>ADMIN_API_SECRET</code> on
-              the backend, and restart both. See the README, “Test users”.
-            </p>
-          ) : (
-            <ul>
-              {api.problems.map((problem) => (
-                <li key={problem}>
-                  <code>{problem}</code>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      ) : loadError ? (
-        <div className="notice notice-warn" role="alert">
-          <strong>{loadError}</strong>
-        </div>
+      {problem ? (
+        <SetupNotice
+          problem={problem}
+          detail={detail}
+          problems={api.ok ? [] : api.problems}
+          host={adminApiHost()}
+        />
       ) : list ? (
         <>
           <nav className="chips" aria-label="Filter">

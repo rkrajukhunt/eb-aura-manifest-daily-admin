@@ -46,6 +46,17 @@ export function adminApiState(): AdminApiState {
   return { ok: true };
 }
 
+/** The backend's host (never the secret), so the page can say which backend it tried. */
+export function adminApiHost(): string | null {
+  const config = adminApiConfig();
+  if (!config.ok || !config.value.ADMIN_API_URL) return null;
+  try {
+    return new URL(config.value.ADMIN_API_URL).host;
+  } catch {
+    return null;
+  }
+}
+
 async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   const config = adminApiConfig();
   if (!config.ok || !config.value.ADMIN_API_URL || !config.value.ADMIN_API_SECRET) {

@@ -219,3 +219,120 @@ export function parseTestUserParams(raw: RawSearchParams): TestUserParams {
     page: Number.isSafeInteger(page) && page >= 1 && page <= 10_000 ? page : 1,
   };
 }
+
+// ── Setup checklist (shown when the page can't load test users) ─────────────
+
+export const SETUP_STEP_IDS = ['deploy', 'backend-secret', 'admin-env', 'revenuecat'] as const;
+export type SetupStepId = (typeof SETUP_STEP_IDS)[number];
+
+/** What has to be true for this page to work, in the order to do it. */
+export const SETUP_STEPS: { id: SetupStepId; title: string; detail: string }[] = [
+  {
+    id: 'deploy',
+    title: 'Deploy the backend with the Test users code',
+    detail:
+      'Merge to develop and deploy the backend. The deploy runs migration 20261127020000_admin_sandbox_purge.',
+  },
+  {
+    id: 'backend-secret',
+    title: 'Set ADMIN_API_SECRET on the backend',
+    detail:
+      "At least 32 random characters (node -e \"console.log(require('crypto').randomBytes(32).toString('base64url'))\"), then restart the backend.",
+  },
+  {
+    id: 'admin-env',
+    title: 'Set ADMIN_API_URL and ADMIN_API_SECRET for this dashboard',
+    detail:
+      'In apps/admin/.env.local: the backend’s URL (the same one the app uses) and the SAME secret as step 2. Then restart the dashboard.',
+  },
+  {
+    id: 'revenuecat',
+    title: 'Check REVENUECAT_SECRET_KEY on the backend',
+    detail:
+      'Without it, real purchases can’t be checked, so only internal accounts can be deleted.',
+  },
+];
+
+export type SetupProblem =
+  | 'unset'
+  | 'invalid'
+  | 'unreachable'
+  | 'not_deployed'
+  | 'unauthorized'
+  | 'server_error'
+  | 'rate_limited'
+  | 'other';
+
+/** Turns a failed backend call into the setup problem it most likely means. */
+export function problemFrom(status: number, reason: string | null): SetupProblem {
+  if (reason === 'not_configured') return 'unset';
+  if (status === 0) return 'unreachable';
+  if (status === 404) return 'not_deployed';
+  if (status === 401) return 'unauthorized';
+  if (status === 429) return 'rate_limited';
+  if (status >= 500) return 'server_error';
+  return 'other';
+}
+
+export interface SetupGuide {
+  title: string;
+  summary: string;
+  /** The step to do now; null when it isn't a setup problem. */
+  current: SetupStepId | null;
+}
+
+export function setupGuide(problem: SetupProblem): SetupGuide {
+  switch (problem) {
+    case 'unset':
+      return {
+        title: 'The backend’s admin API isn’t connected yet.',
+        summary: 'This dashboard has no ADMIN_API_URL / ADMIN_API_SECRET.',
+        current: 'admin-env',
+      };
+    case 'invalid':
+      return {
+        title: 'The admin API settings are invalid.',
+        summary: 'Fix the values listed below in apps/admin/.env.local.',
+        current: 'admin-env',
+      };
+    case 'unreachable':
+      return {
+        title: 'The backend could not be reached.',
+        summary:
+          'ADMIN_API_URL doesn’t answer. Check it is the backend’s real URL (the one the app uses) and that the backend is running.',
+        current: 'admin-env',
+      };
+    case 'not_deployed':
+      return {
+        title: 'The backend doesn’t have the Test users code yet.',
+        summary: 'The backend answered, but /v1/admin/* doesn’t exist there (404).',
+        current: 'deploy',
+      };
+    case 'unauthorized':
+      return {
+        title: 'The backend refused the admin secret.',
+        summary:
+          'ADMIN_API_SECRET is missing on the backend, or it differs from the one in this dashboard.',
+        current: 'backend-secret',
+      };
+    case 'server_error':
+      return {
+        title: 'The backend failed to answer.',
+        summary:
+          'Usually the migration hasn’t run on this database yet. Check the backend log for “Admin … failed”.',
+        current: 'deploy',
+      };
+    case 'rate_limited':
+      return {
+        title: 'Too many requests.',
+        summary: 'Wait a minute and reload.',
+        current: null,
+      };
+    default:
+      return {
+        title: 'The test users could not be loaded.',
+        summary: 'Check the backend log.',
+        current: null,
+      };
+  }
+}

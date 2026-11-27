@@ -9,6 +9,10 @@ import {
   describeCounts,
   optionsFor,
   parseTestUserParams,
+  problemFrom,
+  SETUP_STEP_IDS,
+  SETUP_STEPS,
+  setupGuide,
   totalRows,
 } from './test-users.ts';
 
@@ -117,5 +121,39 @@ describe('test user helpers', () => {
       filter: 'all',
       page: 1,
     });
+  });
+});
+
+describe('setup checklist', () => {
+  it('maps each failure to the step to do now', () => {
+    const step = (status: number, reason: string | null = null) =>
+      setupGuide(problemFrom(status, reason)).current;
+    assert.equal(step(0, 'not_configured'), 'admin-env');
+    assert.equal(step(0, 'unreachable'), 'admin-env');
+    assert.equal(step(404), 'deploy');
+    assert.equal(step(401), 'backend-secret');
+    assert.equal(step(500), 'deploy');
+    assert.equal(step(429), null);
+    assert.equal(step(400), null);
+  });
+
+  it('has every step once, in order, and a guide for every problem', () => {
+    assert.deepEqual(
+      SETUP_STEPS.map((s) => s.id),
+      [...SETUP_STEP_IDS],
+    );
+    for (const p of [
+      'unset',
+      'invalid',
+      'unreachable',
+      'not_deployed',
+      'unauthorized',
+      'server_error',
+      'rate_limited',
+      'other',
+    ] as const) {
+      const guide = setupGuide(p);
+      assert.ok(guide.title.length > 0 && guide.summary.length > 0, p);
+    }
   });
 });
