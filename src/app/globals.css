@@ -1399,6 +1399,13 @@ a.user-cell:hover .user-name {
   }
 }
 
+/* A short explanation at the top of a flush (edge-to-edge) card. */
+.card-note {
+  margin: 0;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
 .pagination {
   display: flex;
   align-items: center;

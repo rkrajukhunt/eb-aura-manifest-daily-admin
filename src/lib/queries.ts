@@ -732,6 +732,12 @@ export interface UserDetail {
    * `devices` is shown: the jobs list looks up the device a job ran on here.
    */
   recentDevices: DeviceRow[] | null;
+  /**
+   * When the first install anywhere was recorded: the device-info release
+   * (#29). Nothing before it is known, so an older account's earlier installs
+   * are missing rather than absent (#60). Null with no installs or no table.
+   */
+  deviceInfoSince: string | null;
   subscription: SubscriptionDetail | null;
   counts: UserCounts;
   sessions: Paged<SessionInfo>;
@@ -991,9 +997,14 @@ export async function getUser(
 
       let devices: Paged<DeviceRow> | null = null;
       let recentDevices: DeviceRow[] | null = null;
+      let deviceInfoSince: string | null = null;
       if (await tableExists(query, 'public.app_installs')) {
         devices = await deviceRows(query, id, pages.devices);
         recentDevices = pages.devices === 1 ? devices.rows : (await deviceRows(query, id, 1)).rows;
+        const [since] = await query<{ since: string | null }>(
+          `select min(first_seen_at) as since from public.app_installs`,
+        );
+        deviceInfoSince = toIso(since?.since);
       }
 
       return {
@@ -1003,6 +1014,7 @@ export async function getUser(
         profile,
         devices,
         recentDevices,
+        deviceInfoSince,
         subscription,
         counts: row.counts ?? emptyCounts(),
         sessions: { rows: sessions, total: row.sessions_total ?? 0 },

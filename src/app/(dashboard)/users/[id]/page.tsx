@@ -128,6 +128,10 @@ export default async function UserPage({
   const now = Date.parse(user.generatedAt);
   // Her most recently seen install: shown next to failed or stuck jobs (#30).
   const latestDevice = user.recentDevices?.[0] ?? null;
+  // Device info only exists from its release (#29); flag accounts older than that (#60).
+  const devicesStartAfterSignUp =
+    user.deviceInfoSince !== null &&
+    Date.parse(profile.created_at) < Date.parse(user.deviceInfoSince);
   const pager = (list: UserDetailList, total: number) => (
     <Pagination
       page={pages[list]}
@@ -415,9 +419,16 @@ export default async function UserPage({
           <Card
             id="devices"
             title="Devices"
-            description="Each install of the app, as the app last reported it (#29)"
+            description="Each install of the app, most recently seen first, as the app last reported it (#29)"
             flush
           >
+            {devicesStartAfterSignUp && user.deviceInfoSince ? (
+              <p className="card-note muted small">
+                Device info is recorded from {formatDate(user.deviceInfoSince, timeZone)}, when it
+                was released. She signed up on {formatDate(profile.created_at, timeZone)}, so any
+                install she used before then isn&apos;t listed.
+              </p>
+            ) : null}
             {user.devices === null ? (
               <EmptyState title="Device info isn't recorded on this database yet">
                 The device-info migration hasn't been applied here.
@@ -434,6 +445,16 @@ export default async function UserPage({
                     <li key={device.install_id} className="list-row">
                       <span>
                         <strong>{deviceLabel(device)}</strong>{' '}
+                        {user.devices &&
+                        user.devices.total > 1 &&
+                        device.install_id === latestDevice?.install_id ? (
+                          <Badge
+                            tone="success"
+                            title="The install she was seen on most recently. An uninstalled phone can't report it was removed, so older installs aren't marked signed out."
+                          >
+                            latest
+                          </Badge>
+                        ) : null}
                         {device.signed_out_at ? (
                           <Badge
                             tone="neutral"
@@ -463,8 +484,8 @@ export default async function UserPage({
                             .join(' · ')}
                         </span>
                         <span className="muted small block">
-                          app first opened {formatDate(device.install_first_seen_at, timeZone)} ·
-                          signed in since {formatDate(device.first_seen_at, timeZone)}
+                          install first seen {formatDate(device.install_first_seen_at, timeZone)} ·
+                          her first sign-in on it {formatDate(device.first_seen_at, timeZone)}
                           {device.other_accounts > 0
                             ? ` · ${formatNumber(device.other_accounts)} other account${device.other_accounts === 1 ? '' : 's'} on this install`
                             : ''}{' '}
