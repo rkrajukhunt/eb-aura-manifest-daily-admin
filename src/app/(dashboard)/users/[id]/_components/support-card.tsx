@@ -1,4 +1,6 @@
-import { Badge, Card, KeyValues, Time } from '@/components/ui';
+import { KeyValues, Time } from '@/components/admin/display';
+import { SectionCard } from '@/components/admin/section-card';
+import { Badge } from '@/components/ui/badge';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import type { SupportCheck } from '@/lib/queries';
 
@@ -9,9 +11,16 @@ import type { SupportCheck } from '@/lib/queries';
  */
 
 function FileState({ present }: { present: boolean | null }) {
-  if (present === null) return <span className="muted">unknown (no storage access)</span>;
-  return present ? <Badge tone="success">in storage</Badge> : <Badge tone="danger">missing</Badge>;
+  if (present === null)
+    return <span className="text-muted-foreground">unknown (no storage access)</span>;
+  return present ? (
+    <Badge variant="secondary">in storage</Badge>
+  ) : (
+    <Badge variant="destructive">missing</Badge>
+  );
 }
+
+const muted = 'text-xs text-muted-foreground';
 
 export function SupportCard({
   support,
@@ -24,7 +33,7 @@ export function SupportCard({
 }) {
   const { latest } = support;
   return (
-    <Card
+    <SectionCard
       title="Support check"
       description="First moment, Letter, audio files, last notification and last failure"
     >
@@ -35,12 +44,10 @@ export function SupportCard({
             value: support.firstReadyAt ? (
               <>
                 {formatDateTime(support.firstReadyAt, timeZone)}{' '}
-                <span className="muted small">
-                  · {formatNumber(support.readyMoments)} ready in total
-                </span>
+                <span className={muted}>· {formatNumber(support.readyMoments)} ready in total</span>
               </>
             ) : (
-              <Badge tone="danger">none ready yet</Badge>
+              <Badge variant="destructive">none ready yet</Badge>
             ),
           },
           {
@@ -48,18 +55,18 @@ export function SupportCard({
             value: support.letterReadyAt ? (
               formatDateTime(support.letterReadyAt, timeZone)
             ) : (
-              <span className="muted">not ready</span>
+              <span className="text-muted-foreground">not ready</span>
             ),
           },
           {
             label: 'Latest moment audio',
             value: latest ? (
-              <span className="badges">
-                <span className="muted small">voice</span>
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span className={muted}>voice</span>
                 <FileState present={latest.voice_file} />
-                <span className="muted small">music mix</span>
+                <span className={muted}>music mix</span>
                 <FileState present={latest.music_file} />
-                <span className="muted small">
+                <span className={muted}>
                   {latest.type} · <Time iso={latest.created_at} timeZone={timeZone} now={now} />
                 </span>
               </span>
@@ -69,14 +76,14 @@ export function SupportCard({
             label: 'Missing voice files',
             value:
               support.missingVoiceFiles === null ? (
-                <span className="muted">unknown (no storage access)</span>
+                <span className="text-muted-foreground">unknown (no storage access)</span>
               ) : support.missingVoiceFiles > 0 ? (
-                <Badge tone="danger">
+                <Badge variant="destructive">
                   {formatNumber(support.missingVoiceFiles)} ready moment
                   {support.missingVoiceFiles === 1 ? '' : 's'} without audio
                 </Badge>
               ) : support.readyMoments > 0 ? (
-                <span className="muted">none</span>
+                <span className="text-muted-foreground">none</span>
               ) : null,
           },
           {
@@ -84,14 +91,14 @@ export function SupportCard({
             value: support.lastNotification ? (
               <>
                 {support.lastNotification.kind.replaceAll('_', ' ')}{' '}
-                <span className="muted small">
+                <span className={muted}>
                   · sent{' '}
                   <Time iso={support.lastNotification.sent_at} timeZone={timeZone} now={now} />
                   {support.lastNotification.opened_at ? ' · opened' : ' · not opened'}
                 </span>
               </>
             ) : (
-              <span className="muted">never sent</span>
+              <span className="text-muted-foreground">never sent</span>
             ),
           },
           {
@@ -99,17 +106,21 @@ export function SupportCard({
             value: support.lastFailure ? (
               <>
                 {support.lastFailure.artifact.replaceAll('_', ' ')}{' '}
-                {support.lastFailure.error ? <code>{support.lastFailure.error}</code> : null}{' '}
-                <span className="muted small">
+                {support.lastFailure.error ? (
+                  <code className="rounded bg-muted px-1 font-mono text-xs">
+                    {support.lastFailure.error}
+                  </code>
+                ) : null}{' '}
+                <span className={muted}>
                   <Time iso={support.lastFailure.created_at} timeZone={timeZone} now={now} />
                 </span>
               </>
             ) : (
-              <span className="muted">none</span>
+              <span className="text-muted-foreground">none</span>
             ),
           },
         ]}
       />
-    </Card>
+    </SectionCard>
   );
 }

@@ -1,31 +1,33 @@
-import type { Metadata } from 'next';
+'use client';
+
+import { useQuery } from '@tanstack/react-query';
+import type { ColumnDef } from '@tanstack/react-table';
+import { ExternalLink } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
-import { CopyButton } from '@/components/client';
-import { Pagination } from '@/components/pagination';
-import {
-  ActionLabel,
-  Avatar,
-  Badge,
-  Card,
-  EmptyState,
-  KeyValues,
-  PageHeader,
-  PlanBadge,
-  StatCard,
-  Time,
-} from '@/components/ui';
+import { CopyButton } from '@/components/admin/copy-button';
+import { ActionLabel, KeyValues, PlanBadge, Time } from '@/components/admin/display';
+import { EmptyState } from '@/components/admin/empty-state';
+import { CardFooterPager, ListRow, ListRows, SubLine } from '@/components/admin/list-rows';
+import { PageBody } from '@/components/admin/page-header';
+import { QueryError } from '@/components/admin/query-error';
+import { cardLinkClass, SectionCard } from '@/components/admin/section-card';
+import { StatCard, StatGrid } from '@/components/admin/stat-card';
+import { DataTable } from '@/components/data-table/data-table';
+import { DataTablePagination } from '@/components/data-table/pagination';
+import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useListParams } from '@/hooks/use-list-params';
 import { artifactLabel, formatTokens, formatUsd } from '@/lib/ai-usage';
-import { requireAdmin } from '@/lib/auth';
 import {
   appVersionLabel,
   deviceAt,
   deviceLabel,
   deviceStatus,
   platformLabel,
-  STALE_DEVICE_DAYS,
   pushPermissionLabel,
+  STALE_DEVICE_DAYS,
 } from '@/lib/devices';
 import {
   deviceFromUserAgent,
@@ -35,35 +37,31 @@ import {
   formatNumber,
   formatPercent,
 } from '@/lib/format';
+import type { UserPageData } from '@/lib/loaders';
 import {
-  isUuid,
   parseUserDetailParams,
-  type RawSearchParams,
+  USER_DETAIL_LISTS,
   type UserDetailList,
   type UserDetailPages,
 } from '@/lib/params';
-import { getUser, getUserAiUsage, type TimelineEvent, type UserAiUsage } from '@/lib/queries';
+import type { TimelineEvent, UserAiUsage } from '@/lib/queries';
+import { ApiError } from '@/queries/fetch-json';
+import { userQuery } from '@/queries/user';
 
 import { SupportCard } from './support-card';
-import { UserTabs } from './user-tabs';
+import { MiniStat, UserHeader } from './user-header';
 
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}): Promise<Metadata> {
-  // No lookup here: the title must not leak a name into history or logs.
-  const { id } = await params;
-  return { title: isUuid(id) ? `User ${id.slice(0, 8)}` : 'User' };
-}
+type User = UserPageData['user'];
+type Job = User['jobs']['rows'][number];
+type AiCall = UserAiUsage['recent'][number];
 
-const JOB_TONE: Record<string, 'success' | 'danger' | 'neutral' | 'ember'> = {
-  succeeded: 'success',
-  failed: 'danger',
-  qa_failed: 'danger',
-  queued: 'neutral',
-  running: 'ember',
-  retrying: 'ember',
+const JOB_VARIANT: Record<string, 'secondary' | 'destructive' | 'outline' | 'default'> = {
+  succeeded: 'secondary',
+  failed: 'destructive',
+  qa_failed: 'destructive',
+  queued: 'outline',
+  running: 'default',
+  retrying: 'default',
 };
 
 /**
@@ -117,26 +115,35 @@ function clockTime(iso: string, timeZone: string): string {
   }).format(new Date(iso));
 }
 
-/** Every list's current page, minus the defaults, so paging one list keeps the others (#64). */
-function pageParams(pages: UserDetailPages): Record<string, number | undefined> {
-  return Object.fromEntries(
-    Object.entries(pages).map(([key, page]) => [key, page === 1 ? undefined : page]),
+export function UserView({ id }: { id: string }) {
+  const { params: pages } = useListParams(USER_DETAIL_LISTS, parseUserDetailParams);
+  const query = useQuery(userQuery(id, pages));
+
+  if (query.error instanceof ApiError && query.error.status === 404) notFound();
+
+  return (
+    <PageBody>
+      {query.data ? (
+        <UserPage data={query.data} pages={pages} />
+      ) : query.isError ? (
+        <QueryError error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <div className="grid gap-4">
+          <Skeleton className="h-20" />
+          <StatGrid>
+            {Array.from({ length: 4 }, (_, i) => (
+              <Skeleton key={i} className="h-28" />
+            ))}
+          </StatGrid>
+          <Skeleton className="h-96" />
+        </div>
+      )}
+    </PageBody>
   );
 }
 
-export default async function UserPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ id: string }>;
-  searchParams: Promise<RawSearchParams>;
-}) {
-  await requireAdmin();
-  const { id } = await params;
-  const pages = parseUserDetailParams(await searchParams);
-  const [user, ai] = await Promise.all([getUser(id, pages), getUserAiUsage(id)]);
-  if (!user) notFound();
-
+function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages }) {
+  const { user, ai } = data;
   const { profile, subscription, counts, timeZone } = user;
   const now = Date.parse(user.generatedAt);
   // Her most recently seen install: shown next to failed or stuck jobs (#30).
@@ -146,56 +153,30 @@ export default async function UserPage({
     user.deviceInfoSince !== null &&
     Date.parse(profile.created_at) < Date.parse(user.deviceInfoSince);
   const pager = (list: UserDetailList, total: number) => (
-    <Pagination
-      page={pages[list]}
-      pageSize={user.pageSize}
-      total={total}
-      basePath={`/users/${profile.id}`}
-      params={pageParams(pages)}
-      paramKey={list}
-      anchor={list}
-    />
+    <CardFooterPager>
+      <DataTablePagination
+        page={pages[list]}
+        pageSize={user.pageSize}
+        total={total}
+        paramKey={list}
+      />
+    </CardFooterPager>
   );
-  const displayName = profile.name?.trim() || profile.email || 'No name';
 
   return (
     <>
-      <p className="breadcrumb">
-        <Link href="/users" className="link">
-          ← All users
-        </Link>
-      </p>
-
-      <PageHeader
-        title={
-          <span className="user-title">
-            <Avatar name={profile.name} email={profile.email} size="lg" />
-            <span>
-              {displayName}
-              <span className="user-title-meta">
-                {profile.email && <span>{profile.email}</span>}
-                <span className="mono">{profile.id}</span>
-                <CopyButton value={profile.id} label="Copy id" />
-              </span>
-            </span>
-          </span>
-        }
-        actions={
-          <span className="badges">
-            <PlanBadge plan={profile.plan} />
-            {profile.onboarding_completed_at ? (
-              <Badge tone="success">Onboarded</Badge>
-            ) : (
-              <Badge>Onboarding in progress</Badge>
-            )}
-            {profile.is_anonymous && <Badge tone="olive">Legacy anonymous</Badge>}
-          </span>
-        }
+      <UserHeader
+        id={profile.id}
+        name={profile.name}
+        email={profile.email}
+        plan={profile.plan}
+        onboarded={Boolean(profile.onboarding_completed_at)}
+        anonymous={profile.is_anonymous}
+        active="overview"
+        copyId
       />
 
-      <UserTabs id={profile.id} active="overview" />
-
-      <div className="stats">
+      <StatGrid>
         <StatCard
           label="Last active"
           value={<Time iso={profile.last_active_at} timeZone={timeZone} now={now} />}
@@ -206,7 +187,6 @@ export default async function UserPage({
               'No activity recorded'
             )
           }
-          tone="ember"
         />
         <StatCard
           label="Active days · last 30"
@@ -227,28 +207,34 @@ export default async function UserPage({
               : (profile.provider ?? undefined)
           }
         />
-      </div>
+      </StatGrid>
 
       <SupportCard support={user.support} timeZone={timeZone} now={now} />
 
-      <div className="grid grid-detail">
-        <Card
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        <SectionCard
           id="timeline"
           title="Activity timeline"
           description="Newest first · system events (pushes sent, store renewals) are dimmed"
+          flush
         >
           {user.timeline.rows.length === 0 && user.timeline.total === 0 ? (
-            <EmptyState title="No recorded activity" />
+            <div className="px-6 pb-6">
+              <EmptyState title="No recorded activity" />
+            </div>
           ) : (
-            <ol className="timeline">
+            <ol className="grid gap-4 border-t px-6 py-4">
               {byDay(user.timeline.rows, timeZone).map((group) => (
-                <li key={group.day} className="timeline-day">
-                  <h3 className="timeline-date">{group.day}</h3>
-                  <ul>
+                <li key={group.day} className="grid gap-1.5">
+                  <h3 className="text-xs font-medium text-muted-foreground">{group.day}</h3>
+                  <ul className="grid gap-1 border-l pl-3">
                     {group.events.map((event, i) => (
-                      <li key={`${event.at}-${event.action}-${i}`} className="timeline-event">
+                      <li
+                        key={`${event.at}-${event.action}-${i}`}
+                        className="flex items-baseline gap-3 text-sm"
+                      >
                         <time
-                          className="timeline-time"
+                          className="w-10 shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
                           dateTime={event.at}
                           title={formatDateTime(event.at, timeZone)}
                         >
@@ -263,43 +249,37 @@ export default async function UserPage({
             </ol>
           )}
           {user.timeline.total > 0 && pager('timeline', user.timeline.total)}
-        </Card>
+        </SectionCard>
 
-        <div className="stack">
-          <Card title="Usage">
-            <div className="mini-stats">
-              <div>
-                <span className="mini-value">{formatNumber(counts.moments_ready)}</span>
-                <span className="mini-label">moments</span>
-              </div>
-              <div>
-                <span className="mini-value">{formatNumber(counts.manifests)}</span>
-                <span className="mini-label">manifests</span>
-              </div>
-              <div>
-                <span className="mini-value">{formatNumber(counts.gratitude)}</span>
-                <span className="mini-label">gratitude</span>
-              </div>
-              <div>
-                <span className="mini-value">{formatNumber(counts.affirmations_revealed)}</span>
-                <span className="mini-label">affirmations seen</span>
-              </div>
-              <div>
-                <span className="mini-value">{formatNumber(counts.affirmations_saved)}</span>
-                <span className="mini-label">affirmations saved</span>
-              </div>
-              <div>
-                <span className="mini-value">
-                  {formatNumber(counts.moments_kept + counts.favorites)}
-                </span>
-                <span className="mini-label">kept / favorites</span>
-              </div>
+        <div className="grid min-w-0 gap-4">
+          <SectionCard title="Usage">
+            <div className="grid grid-cols-3 gap-4 pb-4">
+              <MiniStat value={formatNumber(counts.moments_ready)} label="moments" />
+              <MiniStat value={formatNumber(counts.manifests)} label="manifests" />
+              <MiniStat value={formatNumber(counts.gratitude)} label="gratitude" />
+              <MiniStat
+                value={formatNumber(counts.affirmations_revealed)}
+                label="affirmations seen"
+              />
+              <MiniStat
+                value={formatNumber(counts.affirmations_saved)}
+                label="affirmations saved"
+              />
+              <MiniStat
+                value={formatNumber(counts.moments_kept + counts.favorites)}
+                label="kept / favorites"
+              />
             </div>
             <KeyValues
               items={[
                 {
                   label: 'Letter',
-                  value: counts.letters > 0 ? 'Delivered' : <span className="muted">None yet</span>,
+                  value:
+                    counts.letters > 0 ? (
+                      'Delivered'
+                    ) : (
+                      <span className="text-muted-foreground">None yet</span>
+                    ),
                 },
                 { label: 'People added', value: formatNumber(counts.people) },
                 { label: 'Memories', value: formatNumber(counts.memories) },
@@ -312,9 +292,9 @@ export default async function UserPage({
                 },
               ]}
             />
-          </Card>
+          </SectionCard>
 
-          <Card title="Subscription">
+          <SectionCard title="Subscription">
             {subscription ? (
               <KeyValues
                 items={[
@@ -345,12 +325,14 @@ export default async function UserPage({
                   {
                     label: 'Last event',
                     value: subscription.last_event ? (
-                      <>
-                        <code>{subscription.last_event}</code>{' '}
-                        <span className="muted">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <code className="rounded bg-muted px-1 font-mono text-xs">
+                          {subscription.last_event}
+                        </code>
+                        <span className="text-muted-foreground">
                           <Time iso={subscription.last_event_at} timeZone={timeZone} now={now} />
                         </span>
-                      </>
+                      </span>
                     ) : null,
                   },
                   {
@@ -362,18 +344,21 @@ export default async function UserPage({
                   {
                     label: 'RevenueCat id',
                     value: subscription.rc_app_user_id ? (
-                      <>
-                        <span className="mono">{subscription.rc_app_user_id}</span>{' '}
-                        <CopyButton value={subscription.rc_app_user_id} label="Copy" />{' '}
+                      <span className="flex flex-wrap items-center gap-1">
+                        <span className="font-mono text-xs break-all">
+                          {subscription.rc_app_user_id}
+                        </span>
+                        <CopyButton value={subscription.rc_app_user_id} />
                         <a
-                          className="link"
+                          className="inline-flex items-center gap-1 text-xs underline-offset-4 hover:underline"
                           href={revenueCatCustomerUrl(subscription.rc_app_user_id)}
                           target="_blank"
                           rel="noreferrer"
                         >
-                          Open in RevenueCat ↗
+                          Open in RevenueCat
+                          <ExternalLink className="size-3" />
                         </a>
-                      </>
+                      </span>
                     ) : null,
                   },
                 ]}
@@ -381,9 +366,9 @@ export default async function UserPage({
             ) : (
               <EmptyState title="Free — no subscription record" />
             )}
-          </Card>
+          </SectionCard>
 
-          <Card title="Profile">
+          <SectionCard title="Profile">
             <KeyValues
               items={[
                 { label: 'Pronoun', value: profile.pronoun },
@@ -404,9 +389,9 @@ export default async function UserPage({
                 },
               ]}
             />
-          </Card>
+          </SectionCard>
 
-          <Card title="Notifications">
+          <SectionCard title="Notifications">
             <KeyValues
               items={[
                 {
@@ -440,37 +425,49 @@ export default async function UserPage({
                 },
               ]}
             />
-          </Card>
+          </SectionCard>
 
-          <Card
+          <SectionCard
             id="devices"
             title="Devices"
             description="Each install of the app, most recently seen first, as the app last reported it (#29)"
             flush
           >
             {devicesStartAfterSignUp && user.deviceInfoSince ? (
-              <p className="card-note muted small">
+              <p className="px-6 pb-3 text-xs text-muted-foreground">
                 Device info is recorded from {formatDate(user.deviceInfoSince, timeZone)}, when it
                 was released. She signed up on {formatDate(profile.created_at, timeZone)}, so any
                 install she used before then isn&apos;t listed.
               </p>
             ) : null}
             {user.devices === null ? (
-              <EmptyState title="Device info isn't recorded on this database yet">
-                The device-info migration hasn't been applied here.
-              </EmptyState>
+              <div className="px-6 pb-6">
+                <EmptyState title="Device info isn't recorded on this database yet">
+                  The device-info migration hasn&apos;t been applied here.
+                </EmptyState>
+              </div>
             ) : user.devices.total === 0 ? (
-              <EmptyState title="No device info yet">
-                The app records it on its next launch, once she has a build that includes device
-                info.
-              </EmptyState>
+              <div className="px-6 pb-6">
+                <EmptyState title="No device info yet">
+                  The app records it on its next launch, once she has a build that includes device
+                  info.
+                </EmptyState>
+              </div>
             ) : (
               <>
-                <ul className="list">
+                <ListRows>
                   {user.devices.rows.map((device) => (
-                    <li key={device.install_id} className="list-row">
-                      <span>
-                        <strong>{deviceLabel(device)}</strong>{' '}
+                    <ListRow
+                      key={device.install_id}
+                      top
+                      meta={
+                        <>
+                          seen <Time iso={device.last_seen_at} timeZone={timeZone} now={now} />
+                        </>
+                      }
+                    >
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <strong className="font-medium">{deviceLabel(device)}</strong>
                         <DeviceStatusBadge
                           status={deviceStatus(device, now)}
                           signedOutAt={device.signed_out_at}
@@ -479,75 +476,76 @@ export default async function UserPage({
                         />
                         {!device.usage_sharing ? (
                           <Badge
-                            tone="neutral"
+                            variant="outline"
                             title="Share usage data is off: model, OS and locale are not kept"
                           >
                             sharing off
                           </Badge>
                         ) : null}
-                        <span className="muted small block">
-                          {[
-                            platformLabel(device.platform),
-                            device.device_type,
-                            `app ${appVersionLabel(device.app_version, device.app_build)}`,
-                            device.locale,
-                            device.timezone,
-                            `push: ${pushPermissionLabel(device.push_permission).toLowerCase()}`,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                        <span className="muted small block">
-                          install first seen {formatDate(device.install_first_seen_at, timeZone)} ·
-                          her first sign-in on it {formatDate(device.first_seen_at, timeZone)}
-                          {device.other_accounts > 0
-                            ? ` · ${formatNumber(device.other_accounts)} other account${device.other_accounts === 1 ? '' : 's'} on this install`
-                            : ''}{' '}
-                          · install <span className="mono">{device.install_id.slice(0, 8)}</span>
-                        </span>
                       </span>
-                      <span className="list-meta muted">
-                        seen <Time iso={device.last_seen_at} timeZone={timeZone} now={now} />
-                      </span>
-                    </li>
+                      <SubLine>
+                        {[
+                          platformLabel(device.platform),
+                          device.device_type,
+                          `app ${appVersionLabel(device.app_version, device.app_build)}`,
+                          device.locale,
+                          device.timezone,
+                          `push: ${pushPermissionLabel(device.push_permission).toLowerCase()}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </SubLine>
+                      <SubLine>
+                        install first seen {formatDate(device.install_first_seen_at, timeZone)} ·
+                        her first sign-in on it {formatDate(device.first_seen_at, timeZone)}
+                        {device.other_accounts > 0
+                          ? ` · ${formatNumber(device.other_accounts)} other account${device.other_accounts === 1 ? '' : 's'} on this install`
+                          : ''}{' '}
+                        · install <span className="font-mono">{device.install_id.slice(0, 8)}</span>
+                      </SubLine>
+                    </ListRow>
                   ))}
-                </ul>
+                </ListRows>
                 {pager('devices', user.devices.total)}
               </>
             )}
-          </Card>
+          </SectionCard>
 
-          <Card
+          <SectionCard
             id="sessions"
             title="Sign-in sessions"
             description="Current Supabase sessions, newest first"
             flush
           >
             {user.sessions.total === 0 ? (
-              <EmptyState title="No active sessions">Signed out on every device.</EmptyState>
+              <div className="px-6 pb-6">
+                <EmptyState title="No active sessions">Signed out on every device.</EmptyState>
+              </div>
             ) : (
               <>
-                <ul className="list">
+                <ListRows>
                   {user.sessions.rows.map((session) => (
-                    <li key={session.id} className="list-row">
-                      <span>
-                        <strong>{deviceFromUserAgent(session.user_agent)}</strong>
-                        <span className="muted small block">
-                          since {formatDate(session.created_at, timeZone)}
-                        </span>
-                      </span>
-                      <span className="list-meta muted">
-                        seen <Time iso={session.last_seen_at} timeZone={timeZone} now={now} />
-                      </span>
-                    </li>
+                    <ListRow
+                      key={session.id}
+                      meta={
+                        <>
+                          seen <Time iso={session.last_seen_at} timeZone={timeZone} now={now} />
+                        </>
+                      }
+                    >
+                      <strong className="font-medium">
+                        {deviceFromUserAgent(session.user_agent)}
+                      </strong>
+                      <SubLine>since {formatDate(session.created_at, timeZone)}</SubLine>
+                    </ListRow>
                   ))}
-                </ul>
+                </ListRows>
                 {pager('sessions', user.sessions.total)}
               </>
             )}
-          </Card>
+          </SectionCard>
 
-          <Card
+          <SectionCard
             id="jobs"
             title="Generation jobs"
             description={
@@ -558,58 +556,22 @@ export default async function UserPage({
             flush
           >
             {user.jobs.total === 0 ? (
-              <EmptyState title="No jobs" />
+              <div className="px-6 pb-6">
+                <EmptyState title="No jobs" />
+              </div>
             ) : (
               <>
-                <div className="table-wrap">
-                  <table className="table table-compact">
-                    <thead>
-                      <tr>
-                        <th scope="col">Artifact</th>
-                        <th scope="col">Status</th>
-                        <th scope="col" className="num">
-                          Took
-                        </th>
-                        <th scope="col">When</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {user.jobs.rows.map((job) => (
-                        <tr key={job.id} id={`job-${job.id}`} title={job.error ?? undefined}>
-                          <td>{job.artifact.replaceAll('_', ' ')}</td>
-                          <td>
-                            <Badge tone={JOB_TONE[job.status] ?? 'neutral'}>
-                              {job.status.replaceAll('_', ' ')}
-                            </Badge>
-                            {job.attempt > 1 && (
-                              <span className="muted small"> ×{job.attempt}</span>
-                            )}
-                            {job.status !== 'succeeded' && user.recentDevices?.length
-                              ? (() => {
-                                  // The install she was most likely on when the job was made (#30).
-                                  const device = deviceAt(user.recentDevices, job.created_at);
-                                  return device ? (
-                                    <span className="muted small block">
-                                      {deviceLabel(device)} · app{' '}
-                                      {appVersionLabel(device.app_version, device.app_build)}
-                                    </span>
-                                  ) : null;
-                                })()
-                              : null}
-                          </td>
-                          <td className="num">{formatDuration(job.latency_ms)}</td>
-                          <td className="nowrap muted">
-                            <Time iso={job.created_at} timeZone={timeZone} now={now} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <DataTable
+                  plain
+                  columns={jobColumns(user, now)}
+                  data={user.jobs.rows}
+                  getRowId={(job) => job.id}
+                  caption="Generation jobs"
+                />
                 {pager('jobs', user.jobs.total)}
               </>
             )}
-          </Card>
+          </SectionCard>
         </div>
       </div>
 
@@ -621,6 +583,66 @@ export default async function UserPage({
       />
     </>
   );
+}
+
+function jobColumns(user: User, now: number): ColumnDef<Job>[] {
+  const { timeZone } = user;
+  return [
+    {
+      id: 'artifact',
+      header: 'Artifact',
+      cell: ({ row }) => (
+        <span id={`job-${row.original.id}`} title={row.original.error ?? undefined}>
+          {row.original.artifact.replaceAll('_', ' ')}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: ({ row }) => {
+        const job = row.original;
+        // The install she was most likely on when the job was made (#30).
+        const device =
+          job.status !== 'succeeded' && user.recentDevices?.length
+            ? deviceAt(user.recentDevices, job.created_at)
+            : null;
+        return (
+          <span className="grid gap-0.5" title={job.error ?? undefined}>
+            <span className="flex items-center gap-1">
+              <Badge variant={JOB_VARIANT[job.status] ?? 'outline'}>
+                {job.status.replaceAll('_', ' ')}
+              </Badge>
+              {job.attempt > 1 ? (
+                <span className="text-xs text-muted-foreground">×{job.attempt}</span>
+              ) : null}
+            </span>
+            {device ? (
+              <SubLine>
+                {deviceLabel(device)} · app {appVersionLabel(device.app_version, device.app_build)}
+              </SubLine>
+            ) : null}
+          </span>
+        );
+      },
+    },
+    {
+      id: 'took',
+      header: 'Took',
+      cell: ({ row }) => formatDuration(row.original.latency_ms),
+      meta: { className: 'text-right tabular-nums' },
+    },
+    {
+      id: 'when',
+      header: 'When',
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          <Time iso={row.original.created_at} timeZone={timeZone} now={now} />
+        </span>
+      ),
+      meta: { className: 'whitespace-nowrap' },
+    },
+  ];
 }
 
 /**
@@ -638,105 +660,120 @@ function AiUsageCard({
   timeZone: string;
   now: number;
 }) {
+  const columns: ColumnDef<AiCall>[] = [
+    {
+      id: 'when',
+      header: 'When',
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          <Time iso={row.original.at} timeZone={timeZone} now={now} />
+        </span>
+      ),
+      meta: { className: 'whitespace-nowrap' },
+    },
+    {
+      id: 'artifact',
+      header: 'Artifact',
+      cell: ({ row }) => {
+        const call = row.original;
+        return (
+          <span className="grid">
+            {call.job_id && jobIds.has(call.job_id) ? (
+              <a href={`#job-${call.job_id}`} className="hover:underline" title="Jump to the job">
+                {artifactLabel(call.artifact)}
+              </a>
+            ) : (
+              artifactLabel(call.artifact)
+            )}
+            {call.job_id ? (
+              <SubLine className="font-mono">job {call.job_id.slice(0, 8)}</SubLine>
+            ) : null}
+          </span>
+        );
+      },
+    },
+    {
+      id: 'model',
+      header: 'Model',
+      cell: ({ row }) => <span className="font-mono text-xs">{row.original.model}</span>,
+    },
+    {
+      id: 'tokens',
+      header: 'Tokens in / out',
+      cell: ({ row }) =>
+        `${formatNumber(row.original.input_tokens)} / ${formatNumber(row.original.output_tokens)}`,
+      meta: { className: 'text-right tabular-nums whitespace-nowrap' },
+    },
+    {
+      id: 'cost',
+      header: 'Cost',
+      cell: ({ row }) => formatUsd(row.original.cost_usd),
+      meta: { className: 'text-right tabular-nums' },
+    },
+    {
+      id: 'took',
+      header: 'Took',
+      cell: ({ row }) => formatDuration(row.original.latency_ms),
+      meta: { className: 'text-right tabular-nums' },
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: ({ row }) =>
+        row.original.status === 'ok' ? (
+          <Badge variant="secondary">ok</Badge>
+        ) : (
+          <Badge variant="destructive">{row.original.error_code ?? 'error'}</Badge>
+        ),
+    },
+  ];
+
+  const totals = (t: UserAiUsage['lifetime']) =>
+    `${formatNumber(t.calls)} calls · ${formatTokens(t.tokens)} tokens · ${formatUsd(t.cost)}${t.failed ? ` · ${formatNumber(t.failed)} failed` : ''}`;
+
   return (
-    <Card
+    <SectionCard
       title="AI usage"
       description="LLM calls made for her · cost at OpenAI list price · latest 20"
       action={
-        <Link href="/ai-usage" className="link small">
+        <Link href="/ai-usage" className={cardLinkClass}>
           All AI usage →
         </Link>
       }
       flush
     >
       {!ai ? (
-        <EmptyState title="Not tracked on this database yet">
-          Migration 20261126010000_llm_usage (#32) hasn&apos;t been applied.
-        </EmptyState>
+        <div className="px-6 pb-6">
+          <EmptyState title="Not tracked on this database yet">
+            Migration 20261126010000_llm_usage (#32) hasn&apos;t been applied.
+          </EmptyState>
+        </div>
       ) : (
         <>
-          <div className="card-inline">
+          <div className="px-6 pb-4">
             <KeyValues
               items={[
-                {
-                  label: 'Lifetime',
-                  value: `${formatNumber(ai.lifetime.calls)} calls · ${formatTokens(ai.lifetime.tokens)} tokens · ${formatUsd(ai.lifetime.cost)}${ai.lifetime.failed ? ` · ${formatNumber(ai.lifetime.failed)} failed` : ''}`,
-                },
-                {
-                  label: 'Last 30 days',
-                  value: `${formatNumber(ai.last30d.calls)} calls · ${formatTokens(ai.last30d.tokens)} tokens · ${formatUsd(ai.last30d.cost)}${ai.last30d.failed ? ` · ${formatNumber(ai.last30d.failed)} failed` : ''}`,
-                },
+                { label: 'Lifetime', value: totals(ai.lifetime) },
+                { label: 'Last 30 days', value: totals(ai.last30d) },
               ]}
             />
           </div>
           {ai.recent.length === 0 ? (
-            <EmptyState title="No LLM calls yet" />
-          ) : (
-            <div className="table-wrap">
-              <table className="table table-compact">
-                <thead>
-                  <tr>
-                    <th scope="col">When</th>
-                    <th scope="col">Artifact</th>
-                    <th scope="col">Model</th>
-                    <th scope="col" className="num">
-                      Tokens in / out
-                    </th>
-                    <th scope="col" className="num">
-                      Cost
-                    </th>
-                    <th scope="col" className="num">
-                      Took
-                    </th>
-                    <th scope="col">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ai.recent.map((call) => (
-                    <tr key={call.id}>
-                      <td className="nowrap muted">
-                        <Time iso={call.at} timeZone={timeZone} now={now} />
-                      </td>
-                      <td>
-                        {call.job_id && jobIds.has(call.job_id) ? (
-                          <a
-                            href={`#job-${call.job_id}`}
-                            className="link-quiet"
-                            title="Jump to the job"
-                          >
-                            {artifactLabel(call.artifact)}
-                          </a>
-                        ) : (
-                          artifactLabel(call.artifact)
-                        )}
-                        {call.job_id && (
-                          <span className="muted small mono block">
-                            job {call.job_id.slice(0, 8)}
-                          </span>
-                        )}
-                      </td>
-                      <td className="mono small">{call.model}</td>
-                      <td className="num nowrap">
-                        {formatNumber(call.input_tokens)} / {formatNumber(call.output_tokens)}
-                      </td>
-                      <td className="num">{formatUsd(call.cost_usd)}</td>
-                      <td className="num">{formatDuration(call.latency_ms)}</td>
-                      <td>
-                        {call.status === 'ok' ? (
-                          <Badge tone="success">ok</Badge>
-                        ) : (
-                          <Badge tone="danger">{call.error_code ?? 'error'}</Badge>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="px-6 pb-6">
+              <EmptyState title="No LLM calls yet" />
             </div>
+          ) : (
+            <DataTable
+              plain
+              columns={columns}
+              data={ai.recent}
+              getRowId={(call) => call.id}
+              caption="Recent LLM calls"
+            />
           )}
         </>
       )}
-    </Card>
+    </SectionCard>
   );
 }
 
@@ -761,7 +798,7 @@ function DeviceStatusBadge({
     case 'current':
       return showLatest ? (
         <Badge
-          tone="success"
+          variant="secondary"
           title="The install she was seen on most recently, still signed in. Older installs she reinstalled over or hasn't opened for a while are marked probably uninstalled."
         >
           latest
@@ -770,7 +807,7 @@ function DeviceStatusBadge({
     case 'signed_out':
       return (
         <Badge
-          tone="neutral"
+          variant="outline"
           {...(signedOutAt ? { title: formatDateTime(signedOutAt, timeZone) } : {})}
         >
           signed out
@@ -779,7 +816,7 @@ function DeviceStatusBadge({
     case 'probably_uninstalled':
       return (
         <Badge
-          tone="neutral"
+          variant="outline"
           title={
             status.reason === 'replaced'
               ? 'A newer install on the same phone model replaced it (a reinstall). Uninstalling is never reported, so it still looks signed in.'

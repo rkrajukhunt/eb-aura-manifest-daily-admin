@@ -11,8 +11,10 @@ import { ConfigError } from './env';
  * error), responses are never cached by the browser or a proxy, and a missing
  * env variable comes back as 503 with the variable NAMES only.
  */
-export function adminGet(handler: (searchParams: URLSearchParams) => Promise<unknown>) {
-  return async function GET(request: Request): Promise<Response> {
+export function adminGet<C = unknown>(
+  handler: (searchParams: URLSearchParams, context: C) => Promise<unknown>,
+) {
+  return async function GET(request: Request, context: C): Promise<Response> {
     const state = await adminState();
     if (state.status !== 'admin') {
       return NextResponse.json(
@@ -21,9 +23,12 @@ export function adminGet(handler: (searchParams: URLSearchParams) => Promise<unk
       );
     }
     try {
-      const data = await handler(new URL(request.url).searchParams);
+      const data = await handler(new URL(request.url).searchParams, context);
       return NextResponse.json(data, { headers: NO_STORE });
     } catch (error) {
+      if (error instanceof NotFoundError) {
+        return NextResponse.json({ error: 'Not found' }, { status: 404, headers: NO_STORE });
+      }
       if (error instanceof ConfigError) {
         return NextResponse.json(
           { error: 'Not configured', problems: error.problems },
@@ -34,6 +39,14 @@ export function adminGet(handler: (searchParams: URLSearchParams) => Promise<unk
       return NextResponse.json({ error: 'Query failed' }, { status: 500, headers: NO_STORE });
     }
   };
+}
+
+/** Thrown by a handler when the record (a user, say) does not exist: a 404. */
+export class NotFoundError extends Error {
+  constructor() {
+    super('Not found');
+    this.name = 'NotFoundError';
+  }
 }
 
 const NO_STORE = { 'Cache-Control': 'no-store' };
