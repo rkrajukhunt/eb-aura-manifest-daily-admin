@@ -22,6 +22,7 @@ import {
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
+import { QUALITY_RANGE_DAYS, type QualityRange } from './quality';
 import { FUNNEL_RANGE_DAYS, type FunnelRange } from './funnel';
 import { screenRank } from './onboarding';
 import { NOTIF_RANGE_DAYS, type NotificationParams } from './notifications';
@@ -2830,6 +2831,125 @@ export async function getFunnel(params: { range: FunnelRange }): Promise<FunnelR
         letterKept: counts?.letter_kept ?? 0,
         subscribed: counts?.subscribed ?? 0,
         cohorts,
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Quality and safety (#28, item 7) — counts only
+// ---------------------------------------------------------------------------
+
+export interface QualityTotals {
+  finished: number;
+  qa_failed: number;
+  retried: number;
+  refine_jobs: number;
+  refine_users: number;
+  ready_moments: number;
+  refined_moments: number;
+}
+
+export interface QaRuleCount {
+  rule: string;
+  jobs: number;
+}
+
+export interface QaArtifactCount {
+  artifact: string;
+  finished: number;
+  qa_failed: number;
+}
+
+export interface CrisisChecks {
+  checks: number;
+  users: number;
+  failed_calls: number;
+  last_at: string | null;
+}
+
+export interface QualityResult {
+  timeZone: string;
+  generatedAt: string;
+  totals: QualityTotals;
+  rules: QaRuleCount[];
+  byArtifact: QaArtifactCount[];
+  /** Null when `llm_usage` doesn't exist on this database yet. */
+  crisis: CrisisChecks | null;
+}
+
+export async function getQuality(params: { range: QualityRange }): Promise<QualityResult> {
+  return cachedQuery(`quality:${params.range}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const since = hoursAgo(QUALITY_RANGE_DAYS[params.range] * 24);
+
+      const [totals] = await query<QualityTotals>(
+        `select count(*) filter (where j.finished_at is not null)::int as finished,
+                count(*) filter (where j.status = 'qa_failed')::int as qa_failed,
+                count(*) filter (where j.finished_at is not null and j.attempt > 1)::int as retried,
+                count(*) filter (where j.artifact = 'refine')::int as refine_jobs,
+                count(distinct j.user_id) filter (where j.artifact = 'refine')::int as refine_users,
+                (select count(*)::int from public.moments m
+                  where m.status = 'ready' and m.created_at >= $1::timestamptz) as ready_moments,
+                (select count(*)::int from public.moments m
+                  where m.status = 'ready' and m.refine_of is not null
+                    and m.created_at >= $1::timestamptz) as refined_moments
+           from public.generation_jobs j
+          where j.created_at >= $1::timestamptz`,
+        [since],
+      );
+
+      const rules = await query<QaRuleCount>(
+        `select trim(r.rule) as rule, count(*)::int as jobs
+           from public.generation_jobs j
+          cross join lateral unnest(string_to_array(substr(j.error, 4), ',')) as r(rule)
+          where j.created_at >= $1::timestamptz and j.error like 'qa:%' and trim(r.rule) <> ''
+          group by 1
+          order by count(*) desc, 1`,
+        [since],
+      );
+
+      const byArtifact = await query<QaArtifactCount>(
+        `select j.artifact::text as artifact,
+                count(*) filter (where j.finished_at is not null)::int as finished,
+                count(*) filter (where j.status = 'qa_failed')::int as qa_failed
+           from public.generation_jobs j
+          where j.created_at >= $1::timestamptz
+          group by j.artifact
+          order by count(*) filter (where j.status = 'qa_failed') desc, count(*) desc, j.artifact`,
+        [since],
+      );
+
+      let crisis: CrisisChecks | null = null;
+      if (await tableExists(query, 'public.llm_usage')) {
+        const [row] = await query<CrisisChecks>(
+          `select count(*)::int as checks, count(distinct lu.user_id)::int as users,
+                  count(*) filter (where lu.status = 'error')::int as failed_calls,
+                  max(lu.created_at) as last_at
+             from public.llm_usage lu
+            where lu.artifact = 'crisis_check' and lu.created_at >= $1::timestamptz`,
+          [since],
+        );
+        crisis = row
+          ? { ...row, last_at: toIso(row.last_at) }
+          : { checks: 0, users: 0, failed_calls: 0, last_at: null };
+      }
+
+      return {
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        totals: totals ?? {
+          finished: 0,
+          qa_failed: 0,
+          retried: 0,
+          refine_jobs: 0,
+          refine_users: 0,
+          ready_moments: 0,
+          refined_moments: 0,
+        },
+        rules,
+        byArtifact,
+        crisis,
       };
     }),
   );

@@ -18,6 +18,7 @@ const LINKS = [
   { href: '/funnel', label: 'Funnel', icon: '▽' },
   { href: '/ai-usage', label: 'AI usage', icon: '✦' },
   { href: '/notifications', label: 'Notifications', icon: '◔' },
+  { href: '/quality', label: 'Quality', icon: '✓' },
   { href: '/support', label: 'Support', icon: '✉' },
   { href: '/ads', label: 'Ads', icon: '▲' },
   { href: '/app-config', label: 'App versions', icon: '⇪' },
