@@ -11,8 +11,10 @@ A standalone Next.js dashboard over Aura's Supabase Postgres. It is **read-only,
 
 It is fully independent of the mobile app and the backend:
 
-- **Separate app:** it imports nothing from `apps/mobile` or `apps/backend`.
-- **No schema changes of its own:** it adds no tables, migrations or endpoints. The `app_config` table it edits, and the `admin_actions` audit log and `/v1/admin/*` endpoints behind Test users, belong to the main migrations and the backend.
+- **Separate repo:** this repo was split out of the Aura monorepo (`eb-aura-manifest-daily`, formerly `apps/admin`) with its git history. It shares no code or packages with it.
+- **The database belongs to the backend.** This app connects straight to the Postgres the backend manages and reads what is there. It has **no migrations, no schema and no Supabase project config of its own**, and it must never get any: every table, column, role and policy it relies on is created by the backend repo's `supabase/migrations`. When a page needs something new from the database, add the migration in the backend repo first, then the query here.
+- **No schema changes of its own:** it adds no tables, migrations or endpoints. The `app_config` table it edits, and the `admin_actions` audit log and `/v1/admin/*` endpoints behind Test users, belong to the backend's migrations and API.
+- **Missing tables are expected.** A page whose table has not reached a database yet (for example `tts_usage` before its migration) shows an empty state that names the migration, instead of failing.
 - **Read-only, except app versions:** the only database write is one fixed `UPDATE` of `app_config` (see Security). Deleting test users is done by the **backend**, which the dashboard calls server-to-server; the dashboard's own database connection never deletes anything.
 
 | Page                           | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -27,16 +29,19 @@ It is fully independent of the mobile app and the backend:
 
 ## Run it
 
+Needs Node 24 (`.nvmrc`) and pnpm 11.
+
 ```bash
-cp apps/admin/.env.example apps/admin/.env.local   # fill it in (see below)
-pnpm --filter @aura/admin dev                      # http://localhost:3100
+pnpm install
+cp .env.example .env.local   # fill it in (see below)
+pnpm dev                     # http://localhost:3100
 ```
 
 Production:
 
 ```bash
-pnpm --filter @aura/admin build
-pnpm --filter @aura/admin start                    # port 3100
+pnpm build
+pnpm start                   # port 3100
 ```
 
 ### Environment
@@ -54,7 +59,7 @@ pnpm --filter @aura/admin start                    # port 3100
 | `ADMIN_API_URL`        | no       | The backend's URL (`https://…`; `http://localhost` only locally). Powers **Test users**. Set together with `ADMIN_API_SECRET`.                                                                                                                    |
 | `ADMIN_API_SECRET`     | no       | At least 32 random characters, the **same value** as the backend's `ADMIN_API_SECRET`. Sent only from this server, never to a browser.                                                                                                            |
 
-The app builds without any of these set, so `pnpm build` across the monorepo keeps working. Missing or invalid variables are reported on the page by name only.
+The app builds without any of these set. Missing or invalid variables are reported on the page by name only.
 
 ## How "active" is defined
 
@@ -236,19 +241,21 @@ create policy admin_actions_admin_select on public.admin_actions for select to a
 
 ## Deploying
 
-The app is an ordinary Next.js server: `pnpm --filter @aura/admin build`, then `start`.
+The app is an ordinary Next.js server: `pnpm build`, then `pnpm start`. Deploy it on its own; nothing in the backend's deploy builds or ships it.
 
 - **Where:** a host behind its own access control is ideal, for example Vercel with deployment protection, or a private network. The admin password is the only lock otherwise.
-- **Hostinger:** the deploy build (`scripts/hostinger-build.mjs`) bundles only the backend, so this app never affects it.
+- **Order of deploys:** when a page reads a new table or column, deploy the backend (which runs its migrations) before this app. Until then the page shows its empty state.
 
 ## Development
 
 ```bash
-pnpm --filter @aura/admin lint
-pnpm --filter @aura/admin typecheck
-pnpm --filter @aura/admin test     # node --test over src/**/*.test.ts
+pnpm lint
+pnpm typecheck
+pnpm test          # node --test over src/**/*.test.ts
+pnpm format        # prettier, config in config/prettier.config.js
 ```
 
 - **No extra dependencies:** no Tailwind and no chart library. Styling is one stylesheet (`src/app/globals.css`) in the app's own "Ember & Bone" palette.
-- **Why:** this keeps the shared `pnpm-lock.yaml` impact small. Adding the app changes no package version in any other workspace.
+- **Config:** the TypeScript, ESLint and Prettier bases in `config/` were copied from the monorepo's `@aura/config` when this repo was split out. They are this repo's own now; change them here.
+- **SQL references:** comments and empty states point at files in the backend repo (for example `supabase/migrations/…` or `apps/backend/src/…`). Those paths are in `eb-aura-manifest-daily`, not here.
 - **Tests:** the pure modules (`activity`, `app-config`, `devices`, `session`, `params`, `plan`, `format`, `rate-limit`, `env`) run under Node's built-in test runner. That is why they import each other with explicit `.ts` extensions.

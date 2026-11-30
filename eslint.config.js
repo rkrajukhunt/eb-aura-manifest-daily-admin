@@ -1,4 +1,4 @@
-const base = require('@aura/config/eslint/base');
+const base = require('./config/eslint.base.js');
 const nextPlugin = require('@next/eslint-plugin-next');
 const reactHooks = require('eslint-plugin-react-hooks');
 const globals = require('globals');
