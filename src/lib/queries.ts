@@ -22,6 +22,7 @@ import {
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
+import { COST_RANGE_DAYS, type CostRange } from './costs';
 import { QUALITY_RANGE_DAYS, type QualityRange } from './quality';
 import { FUNNEL_RANGE_DAYS, type FunnelRange } from './funnel';
 import { screenRank } from './onboarding';
@@ -2951,6 +2952,166 @@ export async function getQuality(params: { range: QualityRange }): Promise<Quali
         byArtifact,
         crisis,
       };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Voice & storage cost (#28, item 8)
+// ---------------------------------------------------------------------------
+
+export interface VoiceTotals {
+  calls: number;
+  failed: number;
+  characters: number;
+  audio_ms: number;
+  /** Sum of priced calls; unpriced calls are counted separately. */
+  cost_usd: number;
+  unpriced_calls: number;
+  users: number;
+}
+
+export interface VoiceBreakdownRow {
+  key: string;
+  calls: number;
+  characters: number;
+  cost_usd: number;
+  unpriced_calls: number;
+  failed: number;
+}
+
+export interface VoiceDay {
+  day: string;
+  characters: number;
+  cost_usd: number;
+}
+
+export interface StorageTotals {
+  files: number;
+  bytes: number;
+  added_files: number;
+  added_bytes: number;
+  users: number;
+}
+
+export interface StorageUserRow {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  files: number;
+  bytes: number;
+}
+
+export interface CostsResult {
+  timeZone: string;
+  generatedAt: string;
+  /** Null when `voice_usage` isn't on this database yet. */
+  voice: {
+    totals: VoiceTotals;
+    byArtifact: VoiceBreakdownRow[];
+    byProvider: VoiceBreakdownRow[];
+    daily: VoiceDay[];
+  } | null;
+  /** Null when this role can't read storage. */
+  storage: { totals: StorageTotals; topUsers: StorageUserRow[] } | null;
+}
+
+/** `audio/{user_id}/{moment_id}.mp3`; sizes are in the object metadata. */
+const AUDIO_OBJECTS_SQL = `storage.objects o where o.bucket_id = 'audio'`;
+const OBJECT_SIZE_SQL = `coalesce((o.metadata ->> 'size')::bigint, 0)`;
+
+export async function getCosts(params: { range: CostRange }): Promise<CostsResult> {
+  return cachedQuery(`costs:${params.range}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const since = hoursAgo(COST_RANGE_DAYS[params.range] * 24);
+
+      let voice: CostsResult['voice'] = null;
+      if (await tableExists(query, 'public.voice_usage')) {
+        const breakdown = (column: string) => `
+          select ${column} as key, count(*)::int as calls,
+                 coalesce(sum(v.characters), 0)::int as characters,
+                 coalesce(sum(v.cost_usd), 0)::float as cost_usd,
+                 count(*) filter (where v.status = 'ok' and v.cost_usd is null)::int as unpriced_calls,
+                 count(*) filter (where v.status = 'error')::int as failed
+            from public.voice_usage v
+           where v.created_at >= $1::timestamptz
+           group by 1
+           order by count(*) desc, 1`;
+        const [totals] = await query<VoiceTotals>(
+          `select count(*)::int as calls,
+                  count(*) filter (where v.status = 'error')::int as failed,
+                  coalesce(sum(v.characters), 0)::int as characters,
+                  coalesce(sum(v.audio_ms), 0)::bigint::float as audio_ms,
+                  coalesce(sum(v.cost_usd), 0)::float as cost_usd,
+                  count(*) filter (where v.status = 'ok' and v.cost_usd is null)::int as unpriced_calls,
+                  count(distinct v.user_id)::int as users
+             from public.voice_usage v
+            where v.created_at >= $1::timestamptz`,
+          [since],
+        );
+        const byArtifact = await query<VoiceBreakdownRow>(breakdown('v.artifact'), [since]);
+        const byProvider = await query<VoiceBreakdownRow>(breakdown('v.provider'), [since]);
+        const daily = await query<VoiceDay>(
+          `select to_char((v.created_at at time zone 'UTC')::date, 'YYYY-MM-DD') as day,
+                  coalesce(sum(v.characters), 0)::int as characters,
+                  coalesce(sum(v.cost_usd), 0)::float as cost_usd
+             from public.voice_usage v
+            where v.created_at >= $1::timestamptz
+            group by 1
+            order by 1`,
+          [since],
+        );
+        voice = {
+          totals: totals ?? {
+            calls: 0,
+            failed: 0,
+            characters: 0,
+            audio_ms: 0,
+            cost_usd: 0,
+            unpriced_calls: 0,
+            users: 0,
+          },
+          byArtifact,
+          byProvider,
+          daily,
+        };
+      }
+
+      const [access] = await query<{ storage: boolean }>(
+        `select coalesce(to_regclass('storage.objects') is not null
+                  and has_table_privilege('storage.objects', 'select'), false) as storage`,
+      );
+      let storage: CostsResult['storage'] = null;
+      if (access?.storage) {
+        const [totals] = await query<StorageTotals>(
+          `select count(*)::int as files, coalesce(sum(${OBJECT_SIZE_SQL}), 0)::bigint::float as bytes,
+                  count(*) filter (where o.created_at >= $1::timestamptz)::int as added_files,
+                  coalesce(sum(${OBJECT_SIZE_SQL}) filter (where o.created_at >= $1::timestamptz), 0)::bigint::float as added_bytes,
+                  count(distinct split_part(o.name, '/', 1))::int as users
+             from ${AUDIO_OBJECTS_SQL}`,
+          [since],
+        );
+        const topUsers = await query<StorageUserRow>(
+          `with per_user as (
+             select split_part(o.name, '/', 1) as owner, count(*)::int as files,
+                    sum(${OBJECT_SIZE_SQL})::bigint::float as bytes
+               from ${AUDIO_OBJECTS_SQL}
+              group by 1
+           )
+           select pu.owner as user_id, u.email::text as email, p.name, pu.files, pu.bytes
+             from per_user pu
+             left join auth.users u on u.id::text = pu.owner
+             left join public.profiles p on p.user_id::text = pu.owner
+            order by pu.bytes desc, pu.owner
+            limit 10`,
+        );
+        storage = {
+          totals: totals ?? { files: 0, bytes: 0, added_files: 0, added_bytes: 0, users: 0 },
+          topUsers,
+        };
+      }
+
+      return { timeZone, generatedAt: new Date().toISOString(), voice, storage };
     }),
   );
 }
