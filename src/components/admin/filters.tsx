@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 
 /** A row of filter controls that wraps on narrow screens. */
@@ -171,5 +172,30 @@ export function FilterSwitch({
         {label}
       </Label>
     </div>
+  );
+}
+
+/** Segmented tabs for a page-wide choice such as the date range. */
+export function RangeTabs<V extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: V;
+  options: readonly { value: V; label: string }[];
+  onChange: (value: V) => void;
+  label: string;
+}) {
+  return (
+    <Tabs value={value} onValueChange={(next) => onChange(next as V)}>
+      <TabsList aria-label={label} className="h-auto flex-wrap">
+        {options.map((option) => (
+          <TabsTrigger key={option.value} value={option.value}>
+            {option.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   );
 }

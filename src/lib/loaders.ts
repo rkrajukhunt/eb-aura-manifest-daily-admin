@@ -1,8 +1,11 @@
 import 'server-only';
 
+import type { AiUsageParams } from './ai-usage';
 import type { UserDataPages, UserDetailPages } from './params';
 import {
   getAiCostSummary,
+  getAiUsage,
+  getTtsUsage,
   getDeviceBreakdown,
   getOverview,
   getUser,
@@ -38,3 +41,10 @@ export function loadUserData(id: string, pages: UserDataPages) {
   return getUserData(id, pages);
 }
 export type UserDataPageData = NonNullable<Awaited<ReturnType<typeof loadUserData>>>;
+
+/** LLM spend (llm_usage) and voice usage (voice_usage) for the same days and filters. */
+export async function loadAiUsage(params: AiUsageParams) {
+  const [llm, tts] = await Promise.all([getAiUsage(params), getTtsUsage(params)]);
+  return { llm, tts };
+}
+export type AiUsagePageData = Awaited<ReturnType<typeof loadAiUsage>>;

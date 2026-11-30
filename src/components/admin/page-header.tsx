@@ -24,7 +24,7 @@ export function PageHeader({
 /** The padded column every migrated page renders in. */
 export function PageBody({ children }: { children: ReactNode }) {
   return (
-    <div data-slot="page" className="flex flex-1 flex-col gap-6 p-4 md:p-6 lg:p-8">
+    <div data-slot="page" className="flex min-w-0 flex-1 flex-col gap-6 p-4 md:p-6 lg:p-8">
       {children}
     </div>
   );
