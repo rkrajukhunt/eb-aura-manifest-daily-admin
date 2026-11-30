@@ -7,6 +7,8 @@ import type { SupportParams, UserDataPages, UserDetailPages } from './params';
 import {
   getAiCostSummary,
   getAiUsage,
+  getAppConfigs,
+  getAppSwitches,
   getTtsUsage,
   getDeviceBreakdown,
   getOverview,
@@ -67,3 +69,10 @@ export async function loadAds(range: AdsRange) {
   return { ...data, inrPerUsd: inrPerUsd(process.env.ADS_INR_PER_USD) };
 }
 export type AdsPageData = Awaited<ReturnType<typeof loadAds>>;
+
+/** App versions & switches: both platforms' rows, the kill switches and their log. */
+export async function loadAppConfig() {
+  const [configs, switches] = await Promise.all([getAppConfigs(), getAppSwitches()]);
+  return { configs, switches };
+}
+export type AppConfigPageData = Awaited<ReturnType<typeof loadAppConfig>>;
