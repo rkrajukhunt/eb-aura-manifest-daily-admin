@@ -44,6 +44,7 @@ import {
 } from '@/lib/params';
 import { getUser, getUserAiUsage, type TimelineEvent, type UserAiUsage } from '@/lib/queries';
 
+import { SupportCard } from './support-card';
 import { UserTabs } from './user-tabs';
 
 export async function generateMetadata({
@@ -64,6 +65,16 @@ const JOB_TONE: Record<string, 'success' | 'danger' | 'neutral' | 'ember'> = {
   running: 'ember',
   retrying: 'ember',
 };
+
+/**
+ * The Aura project in RevenueCat (docs/setup/revenuecat-dashboard.md). A
+ * customer link only: the dashboard asks for its own sign-in.
+ */
+const REVENUECAT_PROJECT_ID = 'fe73bf71';
+
+function revenueCatCustomerUrl(appUserId: string): string {
+  return `https://app.revenuecat.com/customers/${REVENUECAT_PROJECT_ID}/${encodeURIComponent(appUserId)}`;
+}
 
 const PROVIDER_LABELS: Record<string, string> = {
   google: 'Google',
@@ -218,6 +229,8 @@ export default async function UserPage({
         />
       </div>
 
+      <SupportCard support={user.support} timeZone={timeZone} now={now} />
+
       <div className="grid grid-detail">
         <Card
           id="timeline"
@@ -349,7 +362,18 @@ export default async function UserPage({
                   {
                     label: 'RevenueCat id',
                     value: subscription.rc_app_user_id ? (
-                      <span className="mono">{subscription.rc_app_user_id}</span>
+                      <>
+                        <span className="mono">{subscription.rc_app_user_id}</span>{' '}
+                        <CopyButton value={subscription.rc_app_user_id} label="Copy" />{' '}
+                        <a
+                          className="link"
+                          href={revenueCatCustomerUrl(subscription.rc_app_user_id)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Open in RevenueCat ↗
+                        </a>
+                      </>
                     ) : null,
                   },
                 ]}

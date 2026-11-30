@@ -736,6 +736,29 @@ export interface Paged<T> {
   total: number;
 }
 
+/**
+ * The support checks for one user (#28, item 4): did her first moment and
+ * Letter arrive, are their audio files really in storage, when did we last
+ * notify her, and what failed last. Facts only, no content.
+ */
+export interface SupportCheck {
+  firstReadyAt: string | null;
+  readyMoments: number;
+  letterReadyAt: string | null;
+  latest: {
+    id: string;
+    type: string;
+    created_at: string;
+    /** Null when storage can't be read by this role. */
+    voice_file: boolean | null;
+    music_file: boolean | null;
+  } | null;
+  /** Ready moments whose voice file is missing from storage. Null when storage can't be read. */
+  missingVoiceFiles: number | null;
+  lastNotification: { kind: string; sent_at: string; opened_at: string | null } | null;
+  lastFailure: { artifact: string; error: string | null; created_at: string } | null;
+}
+
 export interface UserDetail {
   timeZone: string;
   generatedAt: string;
@@ -754,6 +777,7 @@ export interface UserDetail {
    * are missing rather than absent (#60). Null with no installs or no table.
    */
   deviceInfoSince: string | null;
+  support: SupportCheck;
   subscription: SubscriptionDetail | null;
   counts: UserCounts;
   sessions: Paged<SessionInfo>;
@@ -843,6 +867,84 @@ async function deviceRows(query: QueryFn, id: string, page: number): Promise<Pag
       last_seen_at: toIso(device.last_seen_at),
       signed_out_at: toIso(device.signed_out_at),
     })),
+  };
+}
+
+/** Generated audio: `audio/{user_id}/{moment_id}.mp3`, the ambient mix beside it as `-music.mp3`. */
+const AUDIO_BUCKET = 'audio';
+
+async function supportCheck(query: QueryFn, id: string): Promise<SupportCheck> {
+  // The dedicated read-only role may not be granted storage; then the file
+  // checks show as unknown instead of failing the page.
+  const [access] = await query<{ storage: boolean }>(
+    `select coalesce(to_regclass('storage.objects') is not null
+              and has_table_privilege('storage.objects', 'select'), false) as storage`,
+  );
+  const canReadStorage = access?.storage === true;
+  const fileExists = (pathSql: string) =>
+    canReadStorage
+      ? `exists (select 1 from storage.objects o where o.bucket_id = '${AUDIO_BUCKET}' and o.name = ${pathSql})`
+      : 'null::boolean';
+
+  const [row] = await query<{
+    first_ready_at: string | null;
+    ready_moments: number;
+    letter_ready_at: string | null;
+    latest: SupportCheck['latest'];
+    missing_voice: number | null;
+    last_notification: SupportCheck['lastNotification'];
+    last_failure: SupportCheck['lastFailure'];
+  }>(
+    `select
+       (select min(m.created_at) from public.moments m
+         where m.user_id = $1::uuid and m.status = 'ready') as first_ready_at,
+       (select count(*)::int from public.moments m
+         where m.user_id = $1::uuid and m.status = 'ready') as ready_moments,
+       (select min(m.created_at) from public.moments m
+         where m.user_id = $1::uuid and m.status = 'ready' and m.type = 'letter') as letter_ready_at,
+       (select jsonb_build_object(
+                 'id', m.id, 'type', m.type::text, 'created_at', m.created_at,
+                 'voice_file', case when m.audio_path is null then false
+                                    else ${fileExists('m.audio_path')} end,
+                 'music_file', case when m.audio_path is null then false
+                                    else ${fileExists(`regexp_replace(m.audio_path, '\\.mp3$', '-music.mp3')`)} end)
+          from public.moments m
+         where m.user_id = $1::uuid and m.status = 'ready'
+         order by m.created_at desc, m.id desc limit 1) as latest,
+       ${
+         canReadStorage
+           ? `(select count(*)::int from public.moments m
+                where m.user_id = $1::uuid and m.status = 'ready'
+                  and (m.audio_path is null or not ${fileExists('m.audio_path')}))`
+           : 'null::int'
+       } as missing_voice,
+       (select jsonb_build_object('kind', n.kind, 'sent_at', n.sent_at, 'opened_at', n.opened_at)
+          from public.notification_sends n
+         where n.user_id = $1::uuid
+         order by n.sent_at desc, n.id desc limit 1) as last_notification,
+       (select jsonb_build_object('artifact', j.artifact::text, 'error', j.error, 'created_at', j.created_at)
+          from public.generation_jobs j
+         where j.user_id = $1::uuid and j.status in ('failed', 'qa_failed')
+         order by j.created_at desc, j.id desc limit 1) as last_failure`,
+    [id],
+  );
+
+  return {
+    firstReadyAt: toIso(row?.first_ready_at),
+    readyMoments: row?.ready_moments ?? 0,
+    letterReadyAt: toIso(row?.letter_ready_at),
+    latest: row?.latest ? { ...row.latest, created_at: toIso(row.latest.created_at) } : null,
+    missingVoiceFiles: row?.missing_voice ?? null,
+    lastNotification: row?.last_notification
+      ? {
+          ...row.last_notification,
+          sent_at: toIso(row.last_notification.sent_at),
+          opened_at: toIso(row.last_notification.opened_at),
+        }
+      : null,
+    lastFailure: row?.last_failure
+      ? { ...row.last_failure, created_at: toIso(row.last_failure.created_at) }
+      : null,
   };
 }
 
@@ -1033,6 +1135,8 @@ export async function getUser(
         deviceInfoSince = toIso(since?.since);
       }
 
+      const support = await supportCheck(query, id);
+
       return {
         timeZone,
         generatedAt: new Date().toISOString(),
@@ -1041,6 +1145,7 @@ export async function getUser(
         devices,
         recentDevices,
         deviceInfoSince,
+        support,
         subscription,
         counts: row.counts ?? emptyCounts(),
         sessions: { rows: sessions, total: row.sessions_total ?? 0 },
