@@ -256,6 +256,6 @@ pnpm format        # prettier, config in config/prettier.config.js
 ```
 
 - **No extra dependencies:** no Tailwind and no chart library. Styling is one stylesheet (`src/app/globals.css`) in the app's own "Ember & Bone" palette.
-- **Config:** the TypeScript, ESLint and Prettier bases in `config/` were copied from the monorepo's `@aura/config` when this repo was split out. They are this repo's own now; change them here.
+- **Config:** the TypeScript, ESLint and Prettier bases live in `config/` and belong to this repo alone.
 - **SQL references:** comments and empty states point at files in the backend repo (for example `supabase/migrations/…` or `apps/backend/src/…`). Those paths are in `eb-aura-manifest-daily`, not here.
 - **Tests:** the pure modules (`activity`, `app-config`, `devices`, `session`, `params`, `plan`, `format`, `rate-limit`, `env`) run under Node's built-in test runner. That is why they import each other with explicit `.ts` extensions.

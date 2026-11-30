@@ -1,4 +1,4 @@
-/** Shared Prettier config. Consumed via `"prettier": "@aura/config/prettier"`. */
+/** Prettier config for this repo. Consumed via `"prettier": "./config/prettier.config.js"` in package.json. */
 module.exports = {
   semi: true,
   singleQuote: true,
