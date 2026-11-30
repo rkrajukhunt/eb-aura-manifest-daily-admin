@@ -15,15 +15,17 @@ export function useLiveRefresh(queryKey: QueryKey, seconds = 60) {
   const [enabled, setEnabled] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Callers pass a fresh array each render; key the callback on its contents.
+  const keyHash = JSON.stringify(queryKey);
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
       await refreshDashboardCache().catch(() => undefined);
-      await queryClient.invalidateQueries({ queryKey });
+      await queryClient.invalidateQueries({ queryKey: JSON.parse(keyHash) as QueryKey });
     } finally {
       setRefreshing(false);
     }
-  }, [queryClient, queryKey]);
+  }, [queryClient, keyHash]);
 
   useEffect(() => {
     if (!enabled) return;

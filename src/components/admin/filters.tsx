@@ -5,13 +5,17 @@ import { useEffect, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 
 /** A row of filter controls that wraps on narrow screens. */
@@ -32,10 +36,17 @@ export function FilterSelect<V extends string>({
 }: {
   label: string;
   value: V;
-  options: readonly { value: V; label: string }[];
+  /** Options with a `group` are shown under that heading, in order. */
+  options: readonly { value: V; label: string; group?: string }[];
   onChange: (value: V) => void;
   className?: string;
 }) {
+  const sections: { group: string | undefined; options: typeof options }[] = [];
+  for (const option of options) {
+    const last = sections.at(-1);
+    if (last && last.group === option.group) (last.options as (typeof option)[]).push(option);
+    else sections.push({ group: option.group, options: [option] });
+  }
   return (
     <Select value={value} onValueChange={(next) => onChange(next as V)}>
       <SelectTrigger size="sm" aria-label={label} className={cn('min-w-36', className)}>
@@ -43,10 +54,15 @@ export function FilterSelect<V extends string>({
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {options.map((option) => (
-          <SelectItem key={option.value} value={option.value}>
-            {option.label}
-          </SelectItem>
+        {sections.map((section, i) => (
+          <SelectGroup key={section.group ?? `_${i}`}>
+            {section.group ? <SelectLabel>{section.group}</SelectLabel> : null}
+            {section.options.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
         ))}
       </SelectContent>
     </Select>
@@ -133,5 +149,27 @@ export function QuickFilters<T extends { label: string }>({
         );
       })}
     </nav>
+  );
+}
+
+/** A labelled on/off filter ("Include system events"). */
+export function FilterSwitch({
+  id,
+  label,
+  checked,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="flex h-8 items-center gap-2 px-1">
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+      <Label htmlFor={id} className="text-sm font-normal">
+        {label}
+      </Label>
+    </div>
   );
 }

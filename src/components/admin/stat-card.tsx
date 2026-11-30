@@ -10,19 +10,27 @@ export function StatCard({
   value,
   hint,
   href,
+  onSelect,
+  active = false,
   className,
 }: {
   label: ReactNode;
   value: ReactNode;
   hint?: ReactNode;
   href?: string;
+  /** Makes the card a button (a filter tile); `active` marks the current one. */
+  onSelect?: () => void;
+  active?: boolean;
   className?: string;
 }) {
+  const interactive = Boolean(href || onSelect);
   const card = (
     <Card
       className={cn(
         'h-full gap-2 py-4',
-        href && 'transition-colors group-hover:border-foreground/20 group-hover:bg-accent/40',
+        interactive &&
+          'transition-colors group-hover:border-foreground/20 group-hover:bg-accent/40',
+        active && 'border-foreground/40 ring-1 ring-foreground/10',
         className,
       )}
     >
@@ -35,6 +43,18 @@ export function StatCard({
       ) : null}
     </Card>
   );
+  if (onSelect) {
+    return (
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={active}
+        className="group block rounded-xl text-left focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+      >
+        {card}
+      </button>
+    );
+  }
   return href ? (
     <Link
       href={href}
