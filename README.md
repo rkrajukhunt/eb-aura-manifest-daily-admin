@@ -253,6 +253,7 @@ pnpm lint
 pnpm typecheck
 pnpm test          # node --test over src/**/*.test.ts
 pnpm format        # prettier, config in config/prettier.config.js
+
 ```
 
 - **No extra dependencies:** no Tailwind and no chart library. Styling is one stylesheet (`src/app/globals.css`) in the app's own "Ember & Bone" palette.
