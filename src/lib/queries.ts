@@ -29,6 +29,7 @@ import {
   type SubscriptionParams,
   type SubSegment,
 } from './subscriptions';
+import { JOB_FILTER_SQL, JOB_RANGE_HOURS, type JobParams } from './jobs';
 
 /**
  * Every query the dashboard reads with. All read-only (see db.ts — the one
@@ -2215,6 +2216,222 @@ export async function getSubscriptions(params: SubscriptionParams): Promise<Subs
           expires_at: toIso(row.expires_at),
           last_event_at: toIso(row.last_event_at),
           lapsed_at: toIso(row.lapsed_at),
+        })),
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Generation jobs (#28, item 3)
+// ---------------------------------------------------------------------------
+
+export interface JobTotals {
+  total: number;
+  succeeded: number;
+  failed: number;
+  in_flight: number;
+  stuck_now: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  avg_attempts: number | null;
+}
+
+export interface JobArtifactRow {
+  artifact: string;
+  total: number;
+  succeeded: number;
+  failed: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+}
+
+export interface JobErrorRow {
+  kind: string;
+  jobs: number;
+  users: number;
+  last_at: string;
+}
+
+export interface FirstMomentProblem {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  artifact: string;
+  status: string;
+  error: string | null;
+  created_at: string;
+  stuck: boolean;
+}
+
+export interface JobListRow {
+  id: string;
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  artifact: string;
+  status: string;
+  attempt: number;
+  error: string | null;
+  latency_ms: number | null;
+  created_at: string;
+  finished_at: string | null;
+  stuck: boolean;
+  /** The last LLM call's error code for this job (#32), when it has one. */
+  llm_error: string | null;
+}
+
+export interface JobsResult {
+  timeZone: string;
+  generatedAt: string;
+  pageSize: number;
+  totals: JobTotals;
+  byArtifact: JobArtifactRow[];
+  errors: JobErrorRow[];
+  firstMomentProblems: FirstMomentProblem[];
+  firstMomentProblemCount: number;
+  rows: JobListRow[];
+  total: number;
+}
+
+const STUCK_SQL = `(${JOB_FILTER_SQL.stuck})`;
+const ERROR_KIND_SQL = `case when j.error like 'qa:%' then 'qa' else coalesce(j.error, 'unknown') end`;
+
+export async function getJobs(params: JobParams): Promise<JobsResult> {
+  return cachedQuery(`jobs:${JSON.stringify(params)}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const since = hoursAgo(JOB_RANGE_HOURS[params.range]);
+      const artifact = params.artifact === 'all' ? null : params.artifact;
+      // $1 since, $2 artifact (null = every artifact), over generation_jobs `j`.
+      const scope = `j.created_at >= $1::timestamptz and ($2::text is null or j.artifact::text = $2::text)`;
+
+      const [totals] = await query<JobTotals>(
+        `select count(*)::int as total,
+                count(*) filter (where j.status = 'succeeded')::int as succeeded,
+                count(*) filter (where ${JOB_FILTER_SQL.failed})::int as failed,
+                count(*) filter (where ${JOB_FILTER_SQL.in_flight})::int as in_flight,
+                (select count(*)::int from public.generation_jobs j
+                  where ${STUCK_SQL} and ($2::text is null or j.artifact::text = $2::text)) as stuck_now,
+                (percentile_cont(0.5) within group (order by j.latency_ms)
+                   filter (where j.status = 'succeeded'))::int as p50_ms,
+                (percentile_cont(0.95) within group (order by j.latency_ms)
+                   filter (where j.status = 'succeeded'))::int as p95_ms,
+                round(avg(j.attempt) filter (where j.finished_at is not null), 2)::float as avg_attempts
+           from public.generation_jobs j
+          where ${scope}`,
+        [since, artifact],
+      );
+
+      const byArtifact = await query<JobArtifactRow>(
+        `select j.artifact::text as artifact, count(*)::int as total,
+                count(*) filter (where j.status = 'succeeded')::int as succeeded,
+                count(*) filter (where ${JOB_FILTER_SQL.failed})::int as failed,
+                (percentile_cont(0.5) within group (order by j.latency_ms)
+                   filter (where j.status = 'succeeded'))::int as p50_ms,
+                (percentile_cont(0.95) within group (order by j.latency_ms)
+                   filter (where j.status = 'succeeded'))::int as p95_ms
+           from public.generation_jobs j
+          where ${scope}
+          group by j.artifact
+          order by count(*) desc, j.artifact`,
+        [since, artifact],
+      );
+
+      const errors = await query<JobErrorRow>(
+        `select ${ERROR_KIND_SQL} as kind, count(*)::int as jobs,
+                count(distinct j.user_id)::int as users, max(j.created_at) as last_at
+           from public.generation_jobs j
+          where ${scope} and ${JOB_FILTER_SQL.failed}
+          group by 1
+          order by count(*) desc, 1`,
+        [since, artifact],
+      );
+
+      // Users with no ready moment whose latest job failed or is stuck: their
+      // first moment or Letter never arrived (#26, #27). Any time, not the range.
+      const problemCte = `latest as (
+           select distinct on (j.user_id) j.user_id, j.artifact::text as artifact, j.status::text as status,
+                  j.error, j.created_at, ${STUCK_SQL} as stuck
+             from public.generation_jobs j
+            order by j.user_id, j.created_at desc, j.id desc
+         ),
+         problems as (
+           select l.* from latest l
+            where (l.status in ('failed', 'qa_failed') or l.stuck)
+              and not exists (select 1 from public.moments m
+                               where m.user_id = l.user_id and m.status = 'ready')
+         )`;
+      const firstMomentProblems = await query<FirstMomentProblem>(
+        `with ${problemCte}
+         select pr.user_id, u.email::text as email, p.name, pr.artifact, pr.status, pr.error,
+                pr.created_at, pr.stuck
+           from problems pr
+           join auth.users u on u.id = pr.user_id
+           left join public.profiles p on p.user_id = pr.user_id
+          order by pr.created_at desc, pr.user_id
+          limit 20`,
+      );
+      const [problemCount] = await query<{ n: number }>(
+        `with ${problemCte} select count(*)::int as n from problems`,
+      );
+
+      const hasLlmUsage = await tableExists(query, 'public.llm_usage');
+      const llmError = hasLlmUsage
+        ? `(select lu.error_code from public.llm_usage lu
+             where lu.job_id = j.id and lu.error_code is not null
+             order by lu.created_at desc limit 1)`
+        : 'null::text';
+      const offset = pageOffset(params.page);
+      const rows = await query<JobListRow & { total: number }>(
+        `select j.id, j.user_id, u.email::text as email, p.name, j.artifact::text as artifact,
+                j.status::text as status, j.attempt, j.error, j.latency_ms, j.created_at,
+                j.finished_at, ${STUCK_SQL} as stuck, ${llmError} as llm_error,
+                count(*) over ()::int as total
+           from public.generation_jobs j
+           left join auth.users u on u.id = j.user_id
+           left join public.profiles p on p.user_id = j.user_id
+          where ${scope} and (${JOB_FILTER_SQL[params.filter]})
+          order by j.created_at desc, j.id desc
+          limit $3 offset $4`,
+        [since, artifact, PAGE_SIZE, offset],
+      );
+
+      let total = rows[0]?.total ?? 0;
+      if (rows.length === 0 && offset > 0) {
+        const [count] = await query<{ total: number }>(
+          `select count(*)::int as total from public.generation_jobs j
+            where ${scope} and (${JOB_FILTER_SQL[params.filter]})`,
+          [since, artifact],
+        );
+        total = count?.total ?? 0;
+      }
+
+      return {
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        pageSize: PAGE_SIZE,
+        totals: totals ?? {
+          total: 0,
+          succeeded: 0,
+          failed: 0,
+          in_flight: 0,
+          stuck_now: 0,
+          p50_ms: null,
+          p95_ms: null,
+          avg_attempts: null,
+        },
+        byArtifact,
+        errors: errors.map((e) => ({ ...e, last_at: toIso(e.last_at) })),
+        firstMomentProblems: firstMomentProblems.map((r) => ({
+          ...r,
+          created_at: toIso(r.created_at),
+        })),
+        firstMomentProblemCount: problemCount?.n ?? 0,
+        total,
+        rows: rows.map(({ total: _total, ...row }) => ({
+          ...row,
+          created_at: toIso(row.created_at),
+          finished_at: toIso(row.finished_at),
         })),
       };
     }),
