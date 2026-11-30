@@ -1,33 +1,29 @@
-import type { Metadata } from 'next';
+'use client';
+
+import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 
-import { BarList, ColumnChart } from '@/components/charts';
-import { AutoRefresh } from '@/components/client';
-import {
-  ActionLabel,
-  Card,
-  EmptyState,
-  PageHeader,
-  PlanBadge,
-  StatCard,
-  Time,
-  UserCell,
-} from '@/components/ui';
+import { BarList, ColumnChart } from '@/components/admin/charts';
+import { ActionLabel, PlanBadge, Time, UserCell } from '@/components/admin/display';
+import { EmptyState } from '@/components/admin/empty-state';
+import { PageBody, PageHeader } from '@/components/admin/page-header';
+import { QueryError } from '@/components/admin/query-error';
+import { RefreshControls } from '@/components/admin/refresh-controls';
+import { cardLinkClass, SectionCard } from '@/components/admin/section-card';
+import { StatCard, StatGrid } from '@/components/admin/stat-card';
+import { DataTable } from '@/components/data-table/data-table';
+import { Skeleton } from '@/components/ui/skeleton';
+import { useLiveRefresh } from '@/hooks/use-live-refresh';
 import { actionInfo } from '@/lib/activity';
-import { requireAdmin } from '@/lib/auth';
-import { formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
-import { PLAN_STATUSES } from '@/lib/plan';
-import { platformLabel } from '@/lib/devices';
 import { formatUsd } from '@/lib/ai-usage';
-import {
-  getAiCostSummary,
-  getDeviceBreakdown,
-  getOverview,
-  type AiCostSummary,
-  type DeviceBreakdown,
-} from '@/lib/queries';
+import { platformLabel } from '@/lib/devices';
+import { formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
+import type { OverviewData } from '@/lib/loaders';
+import { PLAN_STATUSES } from '@/lib/plan';
+import { cn } from '@/lib/utils';
+import { overviewQuery } from '@/queries/overview';
 
-export const metadata: Metadata = { title: 'Overview' };
+const REFRESH_SECONDS = 60;
 
 const ARTIFACT_LABELS: Record<string, string> = {
   letter: 'First letter',
@@ -55,13 +51,56 @@ function dayLabel(day: string, style: 'short' | 'long'): string {
   }).format(date);
 }
 
-export default async function OverviewPage() {
-  await requireAdmin();
-  const [overview, devices, aiCost] = await Promise.all([
-    getOverview(),
-    getDeviceBreakdown(),
-    getAiCostSummary(),
-  ]);
+export function OverviewView() {
+  const query = useQuery(overviewQuery());
+  const live = useLiveRefresh(overviewQuery().queryKey, REFRESH_SECONDS);
+
+  return (
+    <PageBody>
+      <PageHeader
+        title="Overview"
+        description={
+          query.data
+            ? `Live from the database · updated ${formatDateTime(query.data.overview.generatedAt, query.data.overview.timeZone)} (${query.data.overview.timeZone})`
+            : 'Live from the database'
+        }
+        actions={
+          <RefreshControls
+            {...live}
+            refresh={() => void live.refresh()}
+            seconds={REFRESH_SECONDS}
+          />
+        }
+      />
+      {query.data ? (
+        <Overview data={query.data} />
+      ) : query.isError ? (
+        <QueryError error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <OverviewSkeleton />
+      )}
+    </PageBody>
+  );
+}
+
+function OverviewSkeleton() {
+  return (
+    <div className="grid gap-4">
+      <StatGrid>
+        {Array.from({ length: 4 }, (_, i) => (
+          <Skeleton key={i} className="h-28" />
+        ))}
+      </StatGrid>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Skeleton className="h-72" />
+        <Skeleton className="h-72" />
+      </div>
+    </div>
+  );
+}
+
+function Overview({ data }: { data: OverviewData }) {
+  const { overview, devices, aiCost } = data;
   const { totals, timeZone, recentUsers } = overview;
   const now = Date.parse(overview.generatedAt);
 
@@ -76,23 +115,11 @@ export default async function OverviewPage() {
 
   return (
     <>
-      <PageHeader
-        title="Overview"
-        subtitle={
-          <>
-            Live from the database · updated {formatDateTime(overview.generatedAt, timeZone)} (
-            {timeZone})
-          </>
-        }
-        actions={<AutoRefresh seconds={60} />}
-      />
-
-      <div className="stats">
+      <StatGrid>
         <StatCard
           label="Active · last 24 hours"
           value={formatNumber(totals.active_24h)}
           hint={`${formatPercent(totals.active_24h, totals.total_users)} of all users`}
-          tone="ember"
           href="/users?active=24h"
         />
         <StatCard
@@ -113,9 +140,9 @@ export default async function OverviewPage() {
           hint={`DAU/MAU ${formatPercent(totals.active_24h, totals.active_30d)}`}
           href="/users?active=30d"
         />
-      </div>
+      </StatGrid>
 
-      <div className="stats">
+      <StatGrid>
         <StatCard
           label="Total users"
           value={formatNumber(totals.total_users)}
@@ -146,13 +173,12 @@ export default async function OverviewPage() {
               ? `${formatNumber(renewOff)} with auto-renew off`
               : `${formatNumber(planCount('trial'))} on trial`
           }
-          tone="gold"
           href="/users?plan=premium"
         />
-      </div>
+      </StatGrid>
 
-      <div className="grid grid-2">
-        <Card
+      <div className="grid gap-4 lg:grid-cols-2">
+        <SectionCard
           title="Active users by hour"
           description={`Last 24 hours · distinct people per hour (${timeZone})`}
         >
@@ -167,8 +193,8 @@ export default async function OverviewPage() {
               highlight: i === overview.hourly.length - 1,
             }))}
           />
-        </Card>
-        <Card
+        </SectionCard>
+        <SectionCard
           title="Daily active users"
           description={`Last 30 days · with new sign-ups (${timeZone})`}
         >
@@ -185,39 +211,38 @@ export default async function OverviewPage() {
               highlight: i === overview.daily.length - 1,
             }))}
           />
-        </Card>
+        </SectionCard>
       </div>
 
-      <div className="grid grid-2">
-        <Card
+      <div className="grid gap-4 lg:grid-cols-2">
+        <SectionCard
           title="Active in the last 24 hours"
           description="Most recent first"
           action={
-            <Link href="/users?active=24h" className="link">
+            <Link href="/users?active=24h" className={cardLinkClass}>
               View all {formatNumber(recentUsers.total)} →
             </Link>
           }
-          flush
         >
           {recentUsers.rows.length === 0 ? (
             <EmptyState title="Nobody yet today">
               Activity will show up here as it happens.
             </EmptyState>
           ) : (
-            <ul className="list">
+            <ul className="divide-y">
               {recentUsers.rows.slice(0, 8).map((user) => (
-                <li key={user.id} className="list-row">
+                <li key={user.id} className="flex items-center justify-between gap-4 py-2">
                   <UserCell
                     id={user.id}
                     name={user.name}
                     email={user.email}
                     anonymous={user.is_anonymous}
                   />
-                  <span className="list-meta">
-                    {user.last_action && (
+                  <span className="flex shrink-0 flex-col items-end text-right text-sm">
+                    {user.last_action ? (
                       <ActionLabel action={user.last_action} detail={user.last_action_detail} />
-                    )}
-                    <span className="muted">
+                    ) : null}
+                    <span className="text-xs text-muted-foreground">
                       <Time iso={user.last_active_at} timeZone={timeZone} now={now} />
                     </span>
                   </span>
@@ -225,13 +250,13 @@ export default async function OverviewPage() {
               ))}
             </ul>
           )}
-        </Card>
+        </SectionCard>
 
-        <Card
+        <SectionCard
           title="What people did"
           description="Last 24 hours · by number of people"
           action={
-            <Link href="/activity" className="link">
+            <Link href="/activity" className={cardLinkClass}>
               Activity feed →
             </Link>
           }
@@ -244,7 +269,7 @@ export default async function OverviewPage() {
               data={overview.actions24h.map((a) => ({
                 key: a.action,
                 label: (
-                  <Link href={`/activity?action=${a.action}`} className="link-quiet">
+                  <Link href={`/activity?action=${a.action}`} className="hover:underline">
                     {actionInfo(a.action).label}
                   </Link>
                 ),
@@ -253,34 +278,36 @@ export default async function OverviewPage() {
               }))}
             />
           )}
-        </Card>
+        </SectionCard>
       </div>
 
-      <div className="grid grid-2">
-        <Card
+      <div className="grid gap-4 lg:grid-cols-2">
+        <SectionCard
           title="Latest activity"
           action={
-            <Link href="/activity" className="link">
+            <Link href="/activity" className={cardLinkClass}>
               See everything →
             </Link>
           }
-          flush
         >
           {overview.recent.length === 0 ? (
             <EmptyState title="No activity in the last 24 hours" />
           ) : (
-            <ul className="list">
+            <ul className="divide-y">
               {overview.recent.map((event, i) => (
-                <li key={`${event.user_id}-${event.at}-${event.action}-${i}`} className="list-row">
+                <li
+                  key={`${event.user_id}-${event.at}-${event.action}-${i}`}
+                  className="flex items-center justify-between gap-4 py-2"
+                >
                   <UserCell
                     id={event.user_id}
                     name={event.name}
                     email={event.email}
                     deleted={event.deleted}
                   />
-                  <span className="list-meta">
+                  <span className="flex shrink-0 flex-col items-end text-right text-sm">
                     <ActionLabel action={event.action} detail={event.detail} />
-                    <span className="muted">
+                    <span className="text-xs text-muted-foreground">
                       <Time iso={event.at} timeZone={timeZone} now={now} />
                     </span>
                   </span>
@@ -288,78 +315,87 @@ export default async function OverviewPage() {
               ))}
             </ul>
           )}
-        </Card>
+        </SectionCard>
 
-        <div className="stack">
-          <Card title="Plans" description="From the subscription mirror (RevenueCat)">
-            <div className="plan-grid">
+        <div className="grid content-start gap-4">
+          <SectionCard title="Plans" description="From the subscription mirror (RevenueCat)">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               {PLAN_STATUSES.map((plan) => (
-                <Link key={plan} href={`/users?plan=${plan}`} className="plan-tile">
+                <Link
+                  key={plan}
+                  href={`/users?plan=${plan}`}
+                  className="flex flex-col items-start gap-1 rounded-lg border p-3 transition-colors hover:bg-accent"
+                >
                   <PlanBadge plan={plan} />
-                  <span className="plan-count">{formatNumber(planCount(plan))}</span>
+                  <span className="text-lg font-semibold tabular-nums">
+                    {formatNumber(planCount(plan))}
+                  </span>
                 </Link>
               ))}
             </div>
-            <p className="muted small">
+            <p className="mt-3 text-xs text-muted-foreground">
               Trial and premium mirror the backend&apos;s own premium check; lapsed had premium
               once. Test is sandbox purchases (App Review, TestFlight, Play testers) and internal
               accounts — they keep premium in the app but are not customers. Revenue lives in
               RevenueCat, which leaves sandbox out.
             </p>
-          </Card>
+          </SectionCard>
 
-          <Card
+          <SectionCard
             title="Generation pipeline"
             description="Last 24 hours · every job, cron-made included"
             flush
           >
-            {overview.jobs24h.length === 0 ? (
-              <EmptyState title="No jobs in the last 24 hours" />
-            ) : (
-              <div className="table-wrap">
-                <table className="table table-compact">
-                  <thead>
-                    <tr>
-                      <th scope="col">Artifact</th>
-                      <th scope="col" className="num">
-                        Jobs
-                      </th>
-                      <th scope="col" className="num">
-                        Failed
-                      </th>
-                      <th scope="col" className="num">
-                        In flight
-                      </th>
-                      <th scope="col" className="num">
-                        p50
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {overview.jobs24h.map((job) => (
-                      <tr key={job.artifact}>
-                        <td>{ARTIFACT_LABELS[job.artifact] ?? job.artifact}</td>
-                        <td className="num">{formatNumber(job.total)}</td>
-                        <td className={`num${job.failed > 0 ? ' text-danger' : ''}`}>
-                          {formatNumber(job.failed)}
-                        </td>
-                        <td className="num">{formatNumber(job.in_flight)}</td>
-                        <td className="num">{formatDuration(job.p50_ms)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Card>
+            <DataTable
+              plain
+              data={overview.jobs24h}
+              getRowId={(row) => row.artifact}
+              emptyMessage="No jobs in the last 24 hours"
+              columns={[
+                {
+                  accessorKey: 'artifact',
+                  header: 'Artifact',
+                  cell: ({ row }) =>
+                    ARTIFACT_LABELS[row.original.artifact] ?? row.original.artifact,
+                },
+                {
+                  accessorKey: 'total',
+                  header: 'Jobs',
+                  meta: { className: 'text-right tabular-nums' },
+                  cell: ({ row }) => formatNumber(row.original.total),
+                },
+                {
+                  accessorKey: 'failed',
+                  header: 'Failed',
+                  meta: { className: 'text-right tabular-nums' },
+                  cell: ({ row }) => (
+                    <span className={cn(row.original.failed > 0 && 'text-destructive')}>
+                      {formatNumber(row.original.failed)}
+                    </span>
+                  ),
+                },
+                {
+                  accessorKey: 'in_flight',
+                  header: 'In flight',
+                  meta: { className: 'text-right tabular-nums' },
+                  cell: ({ row }) => formatNumber(row.original.in_flight),
+                },
+                {
+                  accessorKey: 'p50_ms',
+                  header: 'p50',
+                  meta: { className: 'text-right tabular-nums' },
+                  cell: ({ row }) => formatDuration(row.original.p50_ms),
+                },
+              ]}
+            />
+          </SectionCard>
         </div>
       </div>
 
       <AiCostCard summary={aiCost} />
-
       <DevicesCard devices={devices} />
 
-      <p className="footnote">
+      <p className="text-xs text-muted-foreground">
         “Active” means the person did something in the app: opened it (session refresh), signed in,
         revealed or saved an affirmation, wrote a gratitude entry, requested a letter or manifest,
         opened a notification, and so on. Pushes sent and store-side renewals do not count. Nothing
@@ -373,16 +409,16 @@ export default async function OverviewPage() {
  * Platform, app build and OS of each user's latest install (#30), so we can see
  * how many are still on an old build before raising the minimum version.
  */
-function DevicesCard({ devices }: { devices: DeviceBreakdown | null }) {
+function DevicesCard({ devices }: { devices: OverviewData['devices'] }) {
   const description = devices
     ? `${formatNumber(devices.users)} signed-in users in the last ${devices.windowDays} days, by their latest install · ${formatNumber(devices.installs)} installs opened, ${formatNumber(devices.installsNeverSignedIn)} never signed in`
     : 'Not recorded on this database yet';
   return (
-    <Card
+    <SectionCard
       title="Devices"
       description={description}
       action={
-        <Link href="/users?sort=app_version" className="link small">
+        <Link href="/users?sort=app_version" className={cardLinkClass}>
           Oldest builds →
         </Link>
       }
@@ -396,15 +432,15 @@ function DevicesCard({ devices }: { devices: DeviceBreakdown | null }) {
           Builds that record device info fill this in as people open the app.
         </EmptyState>
       ) : (
-        <div className="grid grid-3">
-          <div>
-            <p className="field-label">Platform</p>
+        <div className="grid gap-6 md:grid-cols-3">
+          <div className="grid content-start gap-2">
+            <p className="text-sm font-medium">Platform</p>
             <BarList
               unit={['user', 'users']}
               data={devices.platforms.map((row) => ({
                 key: row.value ?? 'unknown',
                 label: (
-                  <Link href={`/users?platform=${row.value ?? ''}`} className="link">
+                  <Link href={`/users?platform=${row.value ?? ''}`} className="hover:underline">
                     {platformLabel(row.value)}
                   </Link>
                 ),
@@ -412,19 +448,12 @@ function DevicesCard({ devices }: { devices: DeviceBreakdown | null }) {
               }))}
             />
           </div>
-          <div>
-            <p className="field-label">App version (build)</p>
-            <BarList
-              unit={['user', 'users']}
-              data={devices.appVersions.map((row) => ({
-                key: row.value ?? 'unknown',
-                label: row.value ?? 'Unknown',
-                value: row.users,
-              }))}
-            />
+          <div className="grid content-start gap-2">
+            <p className="text-sm font-medium">App version (build)</p>
+            <BarList unit={['user', 'users']} data={newestBuilds(devices.appVersions, 8)} />
           </div>
-          <div>
-            <p className="field-label">OS version</p>
+          <div className="grid content-start gap-2">
+            <p className="text-sm font-medium">OS version</p>
             <BarList
               unit={['user', 'users']}
               data={devices.osVersions.map((row) => ({
@@ -436,18 +465,34 @@ function DevicesCard({ devices }: { devices: DeviceBreakdown | null }) {
           </div>
         </div>
       )}
-    </Card>
+    </SectionCard>
   );
 }
 
+/** The newest builds first, with everything older folded into one row. */
+function newestBuilds(
+  rows: { value: string | null; users: number }[],
+  keep: number,
+): { key: string; label: string; value: number }[] {
+  const head = rows.slice(0, keep).map((row) => ({
+    key: row.value ?? 'unknown',
+    label: row.value ?? 'Unknown',
+    value: row.users,
+  }));
+  const rest = rows.slice(keep);
+  if (rest.length === 0) return head;
+  const users = rest.reduce((sum, row) => sum + row.users, 0);
+  return [...head, { key: 'older', label: `${rest.length} older builds`, value: users }];
+}
+
 /** LLM spend at a glance (#37), from llm_usage (#32). UTC days. */
-function AiCostCard({ summary }: { summary: AiCostSummary | null }) {
+function AiCostCard({ summary }: { summary: OverviewData['aiCost'] }) {
   return (
-    <Card
+    <SectionCard
       title="AI cost"
       description="LLM spend from llm_usage · UTC days"
       action={
-        <Link href="/ai-usage" className="link small">
+        <Link href="/ai-usage" className={cardLinkClass}>
           AI usage →
         </Link>
       }
@@ -457,7 +502,7 @@ function AiCostCard({ summary }: { summary: AiCostSummary | null }) {
           Migration 20261126010000_llm_usage (#32) hasn&apos;t been applied.
         </EmptyState>
       ) : (
-        <div className="stats">
+        <StatGrid>
           <StatCard label="Today" value={formatUsd(summary.today)} href="/ai-usage?range=today" />
           <StatCard label="Yesterday" value={formatUsd(summary.yesterday)} />
           <StatCard
@@ -470,10 +515,9 @@ function AiCostCard({ summary }: { summary: AiCostSummary | null }) {
             label="Per active user · 7 days"
             value={formatUsd(summary.costPerActiveUser7d)}
             hint={`${formatNumber(summary.activeUsers7d)} customers active`}
-            tone="gold"
           />
-        </div>
+        </StatGrid>
       )}
-    </Card>
+    </SectionCard>
   );
 }

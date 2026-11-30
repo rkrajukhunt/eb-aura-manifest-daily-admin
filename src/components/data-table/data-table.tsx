@@ -42,6 +42,7 @@ export function DataTable<TData, TValue = unknown>({
   rowClassName,
   className,
   caption,
+  plain = false,
 }: {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
@@ -54,6 +55,8 @@ export function DataTable<TData, TValue = unknown>({
   rowClassName?: (row: TData) => string | undefined;
   className?: string;
   caption?: ReactNode;
+  /** No outer border, for a table that fills a SectionCard edge to edge. */
+  plain?: boolean;
 }) {
   const [sorting, setSorting] = useState<SortingState>([]);
 
@@ -73,7 +76,7 @@ export function DataTable<TData, TValue = unknown>({
   });
 
   return (
-    <div className={cn('overflow-hidden rounded-lg border bg-card', className)}>
+    <div className={cn(!plain && 'overflow-hidden rounded-lg border bg-card', className)}>
       <Table>
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <TableHeader className="bg-muted/50">

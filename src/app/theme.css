@@ -131,6 +131,10 @@
   * {
     @apply border-border outline-ring/50;
   }
+}
+
+/* In `components`, so it beats the legacy body colours (bone) underneath. */
+@layer components {
   body {
     @apply bg-background text-foreground;
   }
