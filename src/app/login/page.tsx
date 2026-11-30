@@ -29,7 +29,7 @@ export default async function LoginPage({
   const passwordOn = !google.ok || google.value.passwordLogin;
 
   return (
-    <main className="login">
+    <main className="login legacy-root">
       <div className="login-card">
         <div className="brand brand-lg">
           <span className="brand-orb" aria-hidden />

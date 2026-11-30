@@ -41,7 +41,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   const identity = await adminIdentity();
 
   return (
-    <div className="shell">
+    <div className="shell legacy-root">
       <Suspense fallback={null}>
         <NavigationProgress routes={LINKS.map((l) => l.href)} />
       </Suspense>

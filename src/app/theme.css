@@ -1,0 +1,155 @@
+/*
+ * Tailwind v4 + shadcn/ui theme, in the app's "Ember & Bone" palette.
+ *
+ * The old hand-written stylesheet (globals.css) is imported into its own
+ * `legacy` cascade layer, placed after Tailwind's base layer and before its
+ * components and utilities. So during the migration:
+ *   - legacy rules still beat Tailwind's reset (preflight), so pages that
+ *     have not moved yet look the same;
+ *   - Tailwind utilities beat legacy rules, so shadcn components render as
+ *     designed wherever they are used.
+ * globals.css goes away once the last module has moved (phase 5).
+ */
+
+@layer theme, base, legacy, components, utilities;
+
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import './globals.css' layer(legacy);
+
+/* Light: bone canvas, white cards, ink text; ember is the accent that marks what is live. */
+:root {
+  --radius: 0.875rem;
+
+  --background: #ece9df;
+  --foreground: #1b1810;
+  --card: #ffffff;
+  --card-foreground: #1b1810;
+  --popover: #ffffff;
+  --popover-foreground: #1b1810;
+  --primary: #1b1810;
+  --primary-foreground: #ece9df;
+  --secondary: #e2decf;
+  --secondary-foreground: #1b1810;
+  --muted: #e2decf;
+  --muted-foreground: #6f6a58;
+  --accent: #fbeee4;
+  --accent-foreground: #c9531f;
+  --destructive: #b4412f;
+  --destructive-foreground: #ffffff;
+  --success: #3f7d4e;
+  --warning: #e5a93c;
+  --ember: #e2682f;
+  --border: #e6e2d4;
+  --input: #d6d1bd;
+  --ring: #e2682f;
+
+  --chart-1: #e2682f;
+  --chart-2: #8a8265;
+  --chart-3: #e5a93c;
+  --chart-4: #3f7d4e;
+  --chart-5: #b4412f;
+
+  --sidebar: #e2decf;
+  --sidebar-foreground: #4a4536;
+  --sidebar-primary: #1b1810;
+  --sidebar-primary-foreground: #ece9df;
+  --sidebar-accent: #ffffff;
+  --sidebar-accent-foreground: #1b1810;
+  --sidebar-border: #d6d1bd;
+  --sidebar-ring: #e2682f;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #15130d;
+    --foreground: #f5f2e8;
+    --card: #211e15;
+    --card-foreground: #f5f2e8;
+    --popover: #211e15;
+    --popover-foreground: #f5f2e8;
+    --primary: #f5f2e8;
+    --primary-foreground: #15130d;
+    --secondary: #1d1a12;
+    --secondary-foreground: #f5f2e8;
+    --muted: #1d1a12;
+    --muted-foreground: #a39d89;
+    --accent: #3a2416;
+    --accent-foreground: #f2a96f;
+    --destructive: #f08c78;
+    --destructive-foreground: #15130d;
+    --success: #8cc79a;
+    --warning: #e5a93c;
+    --border: #2f2b1f;
+    --input: #3d3828;
+    --ring: #f2a96f;
+
+    --chart-1: #f2a96f;
+    --chart-2: #a39d89;
+    --chart-3: #e5a93c;
+    --chart-4: #8cc79a;
+    --chart-5: #f08c78;
+
+    --sidebar: #1d1a12;
+    --sidebar-foreground: #d6d1bd;
+    --sidebar-primary: #f5f2e8;
+    --sidebar-primary-foreground: #15130d;
+    --sidebar-accent: #211e15;
+    --sidebar-accent-foreground: #f5f2e8;
+    --sidebar-border: #2f2b1f;
+    --sidebar-ring: #f2a96f;
+  }
+}
+
+@theme inline {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-ember: var(--ember);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+}
