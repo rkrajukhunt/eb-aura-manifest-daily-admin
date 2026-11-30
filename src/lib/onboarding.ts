@@ -10,14 +10,14 @@
  */
 
 export interface ScreenInfo {
-  /** Step label in the v5 flow, or "Legacy" for retired screens. */
+  /** Step label in the v5/v6 flow, or "Legacy" for retired screens. */
   step: string;
   question: string;
   /** Key → the label she saw. */
   labels?: Record<string, string>;
 }
 
-/** v5 order (flow.ts SCREEN_ORDER), answer-carrying screens only. */
+/** v5/v6 order (flow.ts SCREEN_ORDER), answer-carrying screens only. */
 export const SCREENS: Record<string, ScreenInfo> = {
   'a04-goals': { step: 'Q1', question: 'What do you most want to bring into your life?' },
   'q-priority': { step: 'Q2', question: 'Which one matters most right now, honestly?' },
@@ -77,6 +77,9 @@ export const SCREENS: Record<string, ScreenInfo> = {
     },
   },
   'v-gratitude': { step: 'Gratitude', question: 'Name one thing you’re grateful for.' },
+  // v6 (2026-11-30): optional, behind the `onboarding-voice-step` flag. The answer
+  // is a catalog voice key; absent for everyone the flag was off for.
+  'q-voice': { step: 'Voice choice', question: 'Which voice should read to you?' },
   'v-consent': {
     step: 'Consent',
     question: 'How Aura writes your personal practice',

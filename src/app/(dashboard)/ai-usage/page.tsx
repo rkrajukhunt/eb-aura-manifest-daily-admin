@@ -25,7 +25,7 @@ import {
 import { requireAdmin } from '@/lib/auth';
 import { formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
 import { withParams } from '@/lib/params';
-import { getAiUsage, type AiBreakdownRow } from '@/lib/queries';
+import { getAiUsage, getTtsUsage, type AiBreakdownRow, type TtsBreakdownRow } from '@/lib/queries';
 
 export const metadata: Metadata = { title: 'AI usage' };
 
@@ -54,7 +54,7 @@ function tickEvery(n: number): number {
 export default async function AiUsagePage({ searchParams }: { searchParams: Promise<RawParams> }) {
   await requireAdmin();
   const params = parseAiUsageParams(await searchParams);
-  const data = await getAiUsage(params);
+  const [data, tts] = await Promise.all([getAiUsage(params), getTtsUsage(params)]);
 
   if (!data.available) {
     return (
@@ -393,6 +393,90 @@ export default async function AiUsagePage({ searchParams }: { searchParams: Prom
         </Card>
       </div>
 
+      <h2>Voice (TTS)</h2>
+      {!tts.available ? (
+        <Card>
+          <EmptyState title="Voice usage isn't available yet">
+            Apply migration <code>20261130020000_voice_usage_voice_choice</code> and deploy the
+            backend that writes to it.
+          </EmptyState>
+        </Card>
+      ) : (
+        <>
+          <div className="stats">
+            <StatCard
+              label="Fell back to OpenAI"
+              value={formatPercent(tts.totals.fallbacks, tts.totals.calls)}
+              hint={`${formatNumber(tts.totals.fallbacks)} of ${formatNumber(tts.totals.calls)} calls: ElevenLabs failed, OpenAI made the audio`}
+              tone={tts.totals.fallbacks > 0 ? 'ember' : 'default'}
+            />
+            <StatCard
+              label="Voice calls"
+              value={formatNumber(tts.totals.calls)}
+              hint={`${formatNumber(tts.totals.errors)} errors`}
+            />
+            <StatCard
+              label="Characters"
+              value={formatNumber(tts.totals.characters)}
+              hint={`${formatNumber(Math.round(tts.totals.credits))} ElevenLabs credits`}
+            />
+            <StatCard
+              label="Median latency"
+              value={formatDuration(tts.totals.p50Ms)}
+              hint="Successful calls"
+            />
+          </div>
+          <div className="grid grid-2">
+            <Card title="By voice" description="Voice key per call" flush>
+              <TtsTable rows={tts.byVoice} label="Voice" />
+            </Card>
+            <Card title="By provider / model" flush>
+              <TtsTable rows={tts.byProvider} label="Provider / model" />
+            </Card>
+          </div>
+          <Card
+            title="Voice errors"
+            description={`${formatNumber(tts.totals.errors)} failed calls in range · latest 20`}
+            flush
+          >
+            {tts.recentErrors.length === 0 ? (
+              <EmptyState title="No failed voice calls">
+                Every voice call in this range succeeded.
+              </EmptyState>
+            ) : (
+              <div className="table-wrap">
+                <table className="table table-compact">
+                  <thead>
+                    <tr>
+                      <th scope="col">When</th>
+                      <th scope="col">Voice</th>
+                      <th scope="col">Provider</th>
+                      <th scope="col">Error</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tts.recentErrors.map((e) => (
+                      <tr key={e.id}>
+                        <td className="nowrap muted">
+                          <Time iso={e.at} timeZone="UTC" now={now} />
+                        </td>
+                        <td className="mono small">{e.voice_key ?? 'none'}</td>
+                        <td className="mono small">
+                          {e.provider} / {e.model ?? '?'}
+                        </td>
+                        <td>
+                          <Badge tone="danger">{e.error_code ?? 'unknown'}</Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+
       <p className="footnote">
         One row per LLM call, written by the backend (#32). Cost is the OpenAI list price at the
         time of the call, from <code>llm-pricing.ts</code>. Totals and charts use UTC days. No
@@ -469,6 +553,54 @@ function BreakdownTable({
               </td>
               <td className="num">{formatDuration(r.p50Ms)}</td>
               <td className="num">{formatDuration(r.p95Ms)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TtsTable({ rows, label }: { rows: TtsBreakdownRow[]; label: string }) {
+  if (rows.length === 0) return <EmptyState title="No voice calls in this range" />;
+  return (
+    <div className="table-wrap">
+      <table className="table table-compact">
+        <thead>
+          <tr>
+            <th scope="col">{label}</th>
+            <th scope="col" className="num">
+              Calls
+            </th>
+            <th scope="col" className="num">
+              Characters
+            </th>
+            <th scope="col" className="num">
+              Credits
+            </th>
+            <th scope="col" className="num">
+              Errors
+            </th>
+            <th scope="col" className="num">
+              Fallbacks
+            </th>
+            <th scope="col" className="num">
+              p50
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td className="mono small">{r.key}</td>
+              <td className="num">{formatNumber(r.calls)}</td>
+              <td className="num">{formatNumber(r.characters)}</td>
+              <td className="num">{formatNumber(Math.round(r.credits))}</td>
+              <td className={`num${r.errors > 0 ? ' text-danger' : ''}`}>
+                {formatNumber(r.errors)}
+              </td>
+              <td className="num">{formatNumber(r.fallbacks)}</td>
+              <td className="num">{formatDuration(r.p50Ms)}</td>
             </tr>
           ))}
         </tbody>

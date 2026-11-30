@@ -2093,6 +2093,132 @@ export async function getAiUsage(params: AiUsageParams): Promise<AiUsageResult> 
   );
 }
 
+export interface TtsBreakdownRow {
+  key: string;
+  calls: number;
+  characters: number;
+  credits: number;
+  errors: number;
+  fallbacks: number;
+  p50Ms: number | null;
+}
+
+export interface TtsError {
+  id: string;
+  at: string;
+  voice_key: string | null;
+  provider: string;
+  model: string | null;
+  error_code: string | null;
+}
+
+export interface TtsUsage {
+  available: true;
+  totals: {
+    calls: number;
+    characters: number;
+    credits: number;
+    errors: number;
+    fallbacks: number;
+    p50Ms: number | null;
+  };
+  byVoice: TtsBreakdownRow[];
+  byProvider: TtsBreakdownRow[];
+  recentErrors: TtsError[];
+}
+
+export type TtsUsageResult = TtsUsage | { available: false };
+
+/**
+ * The "Voice (TTS)" section of the AI usage page, for the same UTC day range:
+ * calls, credits and fallbacks by voice and by provider, from `voice_usage`
+ * (the one voice log; the Voice & storage page reads it for cost). Its own
+ * read-only transaction, and it reports "not available" until migration
+ * 20261130020000 has added the voice-choice columns, so a database that is
+ * behind can't poison the page's main snapshot.
+ */
+export async function getTtsUsage(params: AiUsageParams): Promise<TtsUsageResult> {
+  return cachedQuery(
+    `tts-usage:${params.from}:${params.to}:${params.includeInternal}`,
+    async () => {
+      try {
+        return await readOnly(async (query): Promise<TtsUsageResult> => {
+          const [ready] = await query<{ ok: boolean }>(
+            `select exists (
+               select 1 from information_schema.columns
+                where table_schema = 'public' and table_name = 'voice_usage'
+                  and column_name = 'fallback'
+             ) as ok`,
+          );
+          if (!ready?.ok) return { available: false };
+          // $1 from, $2 to (inclusive UTC days). Deleted accounts (user_id null) are real spend.
+          const where = `t.created_at >= $1::date::timestamptz and t.created_at < ($2::date + 1)::timestamptz
+          and (t.user_id is null or ${params.includeInternal ? 'true' : `not ${testAccountSql('t.user_id')}`})`;
+          const args = [params.from, params.to];
+          const sums = `count(*)::bigint as calls, coalesce(sum(t.characters), 0)::bigint as characters,
+          coalesce(sum(t.credits), 0)::float8 as credits,
+          count(*) filter (where t.status = 'error')::bigint as errors,
+          count(*) filter (where t.fallback)::bigint as fallbacks,
+          percentile_cont(0.5) within group (order by t.latency_ms)
+            filter (where t.status = 'ok')::float8 as p50`;
+
+          const [totals] = await query<Record<string, unknown>>(
+            `select ${sums} from public.voice_usage t where ${where}`,
+            args,
+          );
+
+          const breakdown = async (keyExpr: string): Promise<TtsBreakdownRow[]> =>
+            (
+              await query<Record<string, unknown>>(
+                `select ${keyExpr} as key, ${sums}
+                 from public.voice_usage t where ${where}
+                group by 1 order by calls desc, 1 limit 50`,
+                args,
+              )
+            ).map((r) => ({
+              key: String(r.key),
+              calls: num(r.calls),
+              characters: num(r.characters),
+              credits: num(r.credits),
+              errors: num(r.errors),
+              fallbacks: num(r.fallbacks),
+              p50Ms: numOrNull(r.p50),
+            }));
+          const byVoice = await breakdown(`coalesce(t.voice_key, 'none')`);
+          const byProvider = await breakdown(`t.provider || ' / ' || coalesce(t.model, '?')`);
+
+          const recentErrors = (
+            await query<TtsError>(
+              `select t.id::text as id, t.created_at as at, t.voice_key, t.provider, t.model, t.error_code
+               from public.voice_usage t where ${where} and t.status = 'error'
+              order by t.created_at desc limit 20`,
+              args,
+            )
+          ).map((e) => ({ ...e, at: toIso(e.at) }));
+
+          return {
+            available: true,
+            totals: {
+              calls: num(totals?.calls),
+              characters: num(totals?.characters),
+              credits: num(totals?.credits),
+              errors: num(totals?.errors),
+              fallbacks: num(totals?.fallbacks),
+              p50Ms: numOrNull(totals?.p50),
+            },
+            byVoice,
+            byProvider,
+            recentErrors,
+          };
+        });
+      } catch (error) {
+        if ((error as { code?: string } | null)?.code === '42P01') return { available: false };
+        throw error;
+      }
+    },
+  );
+}
+
 export interface AiCostSummary {
   today: number;
   yesterday: number;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { formatAnswer, groupAnswers, screenInfo } from './onboarding.ts';
+import { formatAnswer, groupAnswers, screenInfo, screenRank } from './onboarding.ts';
 
 describe('formatAnswer', () => {
   it('maps stored keys back to the wording she saw', () => {
@@ -82,5 +82,19 @@ describe('groupAnswers', () => {
       grouped[1]!.earlier.map((r) => r.answer),
       ['Raj'],
     );
+  });
+});
+
+describe('q-voice (v6)', () => {
+  it('labels the step and renders the stored voice key', () => {
+    assert.equal(screenInfo('q-voice').step, 'Voice choice');
+    assert.deepEqual(formatAnswer('q-voice', 'aria'), { kind: 'text', text: 'aria' });
+    assert.deepEqual(formatAnswer('q-voice', null), { kind: 'none' });
+  });
+
+  it('sorts between gratitude and consent, and v5 rows still resolve', () => {
+    assert.ok(screenRank('q-voice') > screenRank('v-gratitude'));
+    assert.ok(screenRank('q-voice') < screenRank('v-consent'));
+    assert.equal(screenInfo('q-belief').step, 'Q9');
   });
 });
