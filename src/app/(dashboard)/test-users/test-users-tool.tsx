@@ -44,14 +44,21 @@ function shortDate(iso: string | null): string {
  * Runs are sent in chunks of 5 users, so a long run never hits a proxy
  * timeout and a dropped connection can be continued from where it stopped.
  */
-export function TestUsersTool({ users }: { users: Candidate[] }) {
+export function TestUsersTool({
+  users,
+  defaultActor = null,
+}: {
+  users: Candidate[];
+  /** The Google email when signed in with Google; the server uses it either way. */
+  defaultActor?: string | null;
+}) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>('select');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<PurgeMode>('delete');
   const [options, setOptions] = useState<PurgeOptions>(NO_OPTIONS);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [actor, setActor] = useState('');
+  const [actor, setActor] = useState(defaultActor ?? '');
   const [typed, setTyped] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<UserResult[]>([]);

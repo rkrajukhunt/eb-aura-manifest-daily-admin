@@ -1,7 +1,7 @@
 import { Suspense, type ReactNode } from 'react';
 
 import { NavigationProgress, NavLinks } from '@/components/client';
-import { requireAdmin } from '@/lib/auth';
+import { adminIdentity, requireAdmin } from '@/lib/auth';
 import { dbConfig } from '@/lib/env';
 
 import { logout } from '../actions';
@@ -37,6 +37,7 @@ function databaseHost(url: string): string {
 export default async function DashboardLayout({ children }: { children: ReactNode }) {
   await requireAdmin();
   const db = dbConfig();
+  const identity = await adminIdentity();
 
   return (
     <div className="shell">
@@ -64,6 +65,15 @@ export default async function DashboardLayout({ children }: { children: ReactNod
                   {databaseHost(db.value.DATABASE_URL)}
                 </span>
               </>
+            )}
+          </p>
+          <p className="sidebar-note">
+            {identity ? (
+              <>
+                Signed in as <strong>{identity}</strong>
+              </>
+            ) : (
+              'Signed in with the shared password'
             )}
           </p>
           <form action={logout}>

@@ -5,7 +5,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { authConfig } from './env';
-import { createSessionToken, SESSION_COOKIE, verifySessionToken } from './session';
+import { createSessionToken, readSessionToken, SESSION_COOKIE, type AdminSession } from './session';
 
 /**
  * Admin authentication for Server Components and Server Functions.
@@ -16,27 +16,41 @@ import { createSessionToken, SESSION_COOKIE, verifySessionToken } from './sessio
  * calls `requireAdmin()` itself.
  */
 
-export const isAdmin = cache(async (): Promise<boolean> => {
+/** The signed-in admin's session, or null. One read per request. */
+export const currentAdmin = cache(async (): Promise<AdminSession | null> => {
   const config = authConfig();
-  if (!config.ok) return false;
+  if (!config.ok) return null;
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  return verifySessionToken(token, {
+  return readSessionToken(token, {
     sessionSecret: config.value.ADMIN_SESSION_SECRET,
     password: config.value.ADMIN_PASSWORD,
   });
 });
 
+export const isAdmin = cache(async (): Promise<boolean> => (await currentAdmin()) !== null);
+
+/**
+ * Who to name in a change log (#28 item 10): the Google email when the admin
+ * signed in with Google, null for the shared password (the form then asks).
+ */
+export async function adminIdentity(): Promise<string | null> {
+  return (await currentAdmin())?.identity ?? null;
+}
+
 export async function requireAdmin(): Promise<void> {
   if (!(await isAdmin())) redirect('/login');
 }
 
-export async function startSession(): Promise<void> {
+/** Starts a session; `identity` is the Google email, omitted for the shared password. */
+export async function startSession(identity?: string): Promise<void> {
   const config = authConfig();
   if (!config.ok) throw new Error('Admin auth is not configured');
   const ttlMs = config.value.ADMIN_SESSION_HOURS * 3_600_000;
   const token = await createSessionToken(
     { sessionSecret: config.value.ADMIN_SESSION_SECRET, password: config.value.ADMIN_PASSWORD },
     ttlMs,
+    Date.now(),
+    identity ?? null,
   );
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,

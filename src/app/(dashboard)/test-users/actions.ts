@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 
 import { AdminApiError, executeTestUsers, markInternal, previewTestUsers } from '@/lib/admin-api';
-import { requireAdmin } from '@/lib/auth';
+import { adminIdentity, requireAdmin } from '@/lib/auth';
 import { invalidateQueryCache } from '@/lib/cache';
 import {
   isUuid,
@@ -68,7 +68,9 @@ export async function executeChunkAction(input: {
   if (!ids || typeof input.token !== 'string' || typeof input.confirm !== 'string') {
     return { ok: false, message: 'Preview again and retry.' };
   }
-  const actor = typeof input.actor === 'string' ? input.actor.trim() : '';
+  // Signed in with Google: the audit names the account, not what was typed (#28 item 10).
+  const actor =
+    (await adminIdentity()) ?? (typeof input.actor === 'string' ? input.actor.trim() : '');
   if (!actor || actor.length > 100)
     return { ok: false, message: 'Enter your name (who is running this).' };
   if (input.actionId !== undefined && !isUuid(input.actionId)) {
@@ -103,7 +105,7 @@ export async function markInternalAction(
   await requireAdmin();
   const userId = String(formData.get('userId') ?? '').trim();
   const note = String(formData.get('note') ?? '').trim();
-  const actor = String(formData.get('actor') ?? '').trim();
+  const actor = (await adminIdentity()) ?? String(formData.get('actor') ?? '').trim();
 
   if (!isUuid(userId))
     return { status: 'error', message: 'Paste the user id (a UUID) from the user’s page.' };

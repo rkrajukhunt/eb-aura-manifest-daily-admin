@@ -96,6 +96,93 @@ const adminApiSchema = z
     path: ['ADMIN_API_URL'],
   });
 
+/**
+ * Google sign-in for admins (#28 item 10). All optional: without a client id
+ * the shared password stays the only way in, exactly as before.
+ *
+ *   ADMIN_GOOGLE_CLIENT_ID / ADMIN_GOOGLE_CLIENT_SECRET — a Google OAuth
+ *     "Web application" client; its redirect URI is
+ *     <ADMIN_PUBLIC_URL>/auth/google/callback.
+ *   ADMIN_ALLOWED_EMAILS — who may sign in: emails and/or whole domains,
+ *     e.g. "mehul@example.com, @emperorbrains.com". Required with Google.
+ *   ADMIN_PUBLIC_URL — this dashboard's own address, e.g.
+ *     https://admin.example.com (http://localhost:3100 in dev). Required with
+ *     Google, so the redirect URI never depends on a request header.
+ *   ADMIN_PASSWORD_LOGIN — "on" keeps the shared-password form next to Google.
+ *     Default: on without Google, off with it, so turning Google on closes the
+ *     shared-password door unless you choose to keep it.
+ */
+const googleSchema = z
+  .object({
+    ADMIN_GOOGLE_CLIENT_ID: z.preprocess(blankAsUnset, z.string().min(10).optional()),
+    ADMIN_GOOGLE_CLIENT_SECRET: z.preprocess(blankAsUnset, z.string().min(10).optional()),
+    ADMIN_ALLOWED_EMAILS: z.preprocess(blankAsUnset, z.string().optional()),
+    ADMIN_PUBLIC_URL: z.preprocess(
+      blankAsUnset,
+      z
+        .string()
+        .url('must be this dashboard’s address, e.g. https://admin.example.com')
+        .refine(
+          (value) =>
+            /^https:\/\//.test(value) || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(value),
+          'must be https (http only for localhost)',
+        )
+        .optional(),
+    ),
+    ADMIN_PASSWORD_LOGIN: z.preprocess(blankAsUnset, z.enum(['on', 'off']).optional()),
+  })
+  .refine(
+    (env) => Boolean(env.ADMIN_GOOGLE_CLIENT_ID) === Boolean(env.ADMIN_GOOGLE_CLIENT_SECRET),
+    {
+      message: 'and ADMIN_GOOGLE_CLIENT_SECRET must be set together',
+      path: ['ADMIN_GOOGLE_CLIENT_ID'],
+    },
+  )
+  .refine((env) => !env.ADMIN_GOOGLE_CLIENT_ID || Boolean(env.ADMIN_ALLOWED_EMAILS?.trim()), {
+    message: 'is required with Google sign-in (who may sign in)',
+    path: ['ADMIN_ALLOWED_EMAILS'],
+  })
+  .refine((env) => !env.ADMIN_GOOGLE_CLIENT_ID || Boolean(env.ADMIN_PUBLIC_URL), {
+    message: 'is required with Google sign-in (for the redirect URI)',
+    path: ['ADMIN_PUBLIC_URL'],
+  });
+
+export type GoogleEnv = z.infer<typeof googleSchema>;
+
+export interface GoogleSignIn {
+  enabled: boolean;
+  clientId: string | null;
+  clientSecret: string | null;
+  allowedEmails: string | null;
+  redirectUri: string | null;
+  /** Whether the shared-password form is offered. */
+  passwordLogin: boolean;
+}
+
+export function parseGoogleSignIn(env: Env): ConfigResult<GoogleSignIn> {
+  const parsed = parse(googleSchema, env);
+  if (!parsed.ok) return parsed;
+  const v = parsed.value;
+  const enabled = Boolean(v.ADMIN_GOOGLE_CLIENT_ID && v.ADMIN_GOOGLE_CLIENT_SECRET);
+  return {
+    ok: true,
+    value: {
+      enabled,
+      clientId: v.ADMIN_GOOGLE_CLIENT_ID ?? null,
+      clientSecret: v.ADMIN_GOOGLE_CLIENT_SECRET ?? null,
+      allowedEmails: v.ADMIN_ALLOWED_EMAILS ?? null,
+      redirectUri: v.ADMIN_PUBLIC_URL
+        ? `${v.ADMIN_PUBLIC_URL.replace(/\/+$/, '')}/auth/google/callback`
+        : null,
+      passwordLogin: v.ADMIN_PASSWORD_LOGIN ? v.ADMIN_PASSWORD_LOGIN === 'on' : !enabled,
+    },
+  };
+}
+
+export function googleSignIn(): ConfigResult<GoogleSignIn> {
+  return parseGoogleSignIn(process.env);
+}
+
 export type AdminApiConfig = z.infer<typeof adminApiSchema>;
 export type AuthConfig = z.infer<typeof authSchema>;
 export type WebDbConfig = z.infer<typeof webDbSchema>;

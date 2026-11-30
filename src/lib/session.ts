@@ -1,6 +1,9 @@
 /**
- * The admin session token: `v1.<expiresAtMs>.<nonce>.<signature>`, HMAC-SHA256
- * signed. Stateless, so there is no session table to keep and nothing is ever
+ * The admin session token, HMAC-SHA256 signed:
+ *   `v1.<expiresAtMs>.<nonce>.<signature>`           shared-password session
+ *   `v2.<expiresAtMs>.<nonce>.<identity>.<signature>` Google sign-in (#28 item 10);
+ *     `identity` is the admin's email, base64url, inside the signature so it
+ *     can't be swapped for someone else's. Stateless, so there is no session table to keep and nothing is ever
  * written to Aura's database.
  *
  * The signing key is derived from BOTH the session secret and the admin
@@ -13,6 +16,9 @@
 export const SESSION_COOKIE = 'aura_admin_session';
 
 const VERSION = 'v1';
+const VERSION_IDENTITY = 'v2';
+/** Longest email we accept as an identity (RFC 5321). */
+const IDENTITY_MAX = 254;
 const encoder = new TextEncoder();
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -54,51 +60,96 @@ export async function createSessionToken(
   material: SessionKeyMaterial,
   ttlMs: number,
   now: number = Date.now(),
+  /** Who signed in (their email), for a Google sign-in; omit for the shared password. */
+  identity?: string | null,
 ): Promise<string> {
   const expiresAt = Math.floor(now + ttlMs);
   const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
-  const payload = `${VERSION}.${expiresAt}.${nonce}`;
+  if (identity && identity.length > IDENTITY_MAX) throw new Error('identity too long');
+  const payload = identity
+    ? `${VERSION_IDENTITY}.${expiresAt}.${nonce}.${toBase64Url(encoder.encode(identity))}`
+    : `${VERSION}.${expiresAt}.${nonce}`;
   const key = await signingKey(material.sessionSecret, material.password);
   const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(payload)));
   return `${payload}.${toBase64Url(signature)}`;
 }
 
+export interface AdminSession {
+  /** The signed-in admin's email (Google sign-in), or null for the shared password. */
+  identity: string | null;
+}
+
 /**
- * True only for an unexpired token this deployment signed. Never throws — any
- * malformed cookie is simply "not signed in". `crypto.subtle.verify` compares
- * in constant time.
+ * The session in an unexpired token this deployment signed, or null. Never
+ * throws — any malformed cookie is simply "not signed in".
+ * `crypto.subtle.verify` compares in constant time.
  */
+export async function readSessionToken(
+  token: string | undefined,
+  material: SessionKeyMaterial,
+  now: number = Date.now(),
+): Promise<AdminSession | null> {
+  if (!token || token.length > 1024) return null;
+
+  const parts = token.split('.');
+  let version: string;
+  let expiresRaw: string;
+  let nonce: string;
+  let identityRaw: string | null = null;
+  let signatureRaw: string;
+  if (parts.length === 4) {
+    [version, expiresRaw, nonce, signatureRaw] = parts as [string, string, string, string];
+    if (version !== VERSION) return null;
+  } else if (parts.length === 5) {
+    [version, expiresRaw, nonce, identityRaw, signatureRaw] = parts as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    if (version !== VERSION_IDENTITY) return null;
+  } else {
+    return null;
+  }
+  if (!/^\d{1,16}$/.test(expiresRaw) || !nonce) return null;
+
+  const expiresAt = Number(expiresRaw);
+  if (!Number.isSafeInteger(expiresAt) || expiresAt <= now) return null;
+
+  // Canonical encoding only: base64 tolerates non-zero padding bits, so two
+  // spellings could otherwise decode to the same signature.
+  const signature = fromBase64Url(signatureRaw);
+  if (!signature || toBase64Url(signature) !== signatureRaw) return null;
+
+  let identity: string | null = null;
+  if (identityRaw !== null) {
+    const bytes = fromBase64Url(identityRaw);
+    if (!bytes || toBase64Url(bytes) !== identityRaw) return null;
+    identity = new TextDecoder().decode(bytes);
+    if (!identity || identity.length > IDENTITY_MAX) return null;
+  }
+
+  const payload =
+    identityRaw === null
+      ? `${version}.${expiresRaw}.${nonce}`
+      : `${version}.${expiresRaw}.${nonce}.${identityRaw}`;
+  try {
+    const key = await signingKey(material.sessionSecret, material.password);
+    const ok = await crypto.subtle.verify('HMAC', key, signature, encoder.encode(payload));
+    return ok ? { identity } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True only for an unexpired token this deployment signed. Never throws. */
 export async function verifySessionToken(
   token: string | undefined,
   material: SessionKeyMaterial,
   now: number = Date.now(),
 ): Promise<boolean> {
-  if (!token || token.length > 512) return false;
-
-  const parts = token.split('.');
-  if (parts.length !== 4) return false;
-  const [version, expiresRaw, nonce, signatureRaw] = parts as [string, string, string, string];
-  if (version !== VERSION || !/^\d{1,16}$/.test(expiresRaw) || !nonce) return false;
-
-  const expiresAt = Number(expiresRaw);
-  if (!Number.isSafeInteger(expiresAt) || expiresAt <= now) return false;
-
-  // Canonical encoding only: base64 tolerates non-zero padding bits, so two
-  // spellings could otherwise decode to the same signature.
-  const signature = fromBase64Url(signatureRaw);
-  if (!signature || toBase64Url(signature) !== signatureRaw) return false;
-
-  try {
-    const key = await signingKey(material.sessionSecret, material.password);
-    return await crypto.subtle.verify(
-      'HMAC',
-      key,
-      signature,
-      encoder.encode(`${version}.${expiresRaw}.${nonce}`),
-    );
-  } catch {
-    return false;
-  }
+  return (await readSessionToken(token, material, now)) !== null;
 }
 
 /**

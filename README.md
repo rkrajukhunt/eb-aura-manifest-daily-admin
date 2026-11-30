@@ -174,6 +174,33 @@ alter role aura_admin_ro set default_transaction_read_only = on;
 
 The project's own `postgres` user also works (it bypasses row-level security), but the role above can only read that one table.
 
+## Google sign-in
+
+Optional (#28 item 10). Each admin signs in with their own Google account
+instead of the shared password, so the sidebar, the Test users audit log and
+the server log name a real person. Two-step verification is whatever their
+Google account enforces.
+
+1. Google Cloud Console → APIs & Services → Credentials → **Create OAuth client
+   ID** → *Web application*.
+2. **Authorized redirect URI:** `<ADMIN_PUBLIC_URL>/auth/google/callback`, for
+   example `https://admin.example.com/auth/google/callback` (and
+   `http://localhost:3100/auth/google/callback` for local dev).
+3. Set `ADMIN_GOOGLE_CLIENT_ID`, `ADMIN_GOOGLE_CLIENT_SECRET`,
+   `ADMIN_ALLOWED_EMAILS` (e.g. `@emperorbrains.com`) and `ADMIN_PUBLIC_URL`,
+   then restart.
+
+Once Google is set up, the shared-password form is **off** unless you set
+`ADMIN_PASSWORD_LOGIN=on`. Keep `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET`
+set either way: they sign the session cookie, so rotating either still signs
+everyone out.
+
+How it works: OAuth authorization code with PKCE and a state check; the code is
+exchanged server-to-server for an ID token whose issuer, audience, expiry and
+verified email are checked; the email must be on the allow list. The session
+cookie then carries that email inside its signature. An address that isn't
+allowed is turned away and logged by email (never put in the URL).
+
 ## Test users
 
 App Review, TestFlight and Play license testers (and the team) pile up in production, because production accepts sandbox purchases on purpose (#14). The **Test users** page removes them safely (#62).

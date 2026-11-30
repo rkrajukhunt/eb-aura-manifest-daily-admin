@@ -7,7 +7,7 @@ import { markInternalAction, type MarkInternalState } from './actions';
 const initial: MarkInternalState = { status: 'idle', message: null };
 
 /** Adds an account to internal_accounts through the backend (#62). Changes no other data. */
-export function MarkInternalForm() {
+export function MarkInternalForm({ defaultActor = null }: { defaultActor?: string | null }) {
   const [state, action, pending] = useActionState(markInternalAction, initial);
   return (
     <form action={action} className="config-form">
@@ -36,7 +36,15 @@ export function MarkInternalForm() {
         </label>
         <label className="field">
           <span className="field-label">Your name</span>
-          <input className="input" name="actor" maxLength={100} autoComplete="name" required />
+          <input
+            className="input"
+            name="actor"
+            maxLength={100}
+            autoComplete="name"
+            defaultValue={defaultActor ?? ''}
+            readOnly={Boolean(defaultActor)}
+            required
+          />
         </label>
       </div>
       <div className="config-actions">

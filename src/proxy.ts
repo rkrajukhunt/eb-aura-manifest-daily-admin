@@ -10,7 +10,14 @@ import { safeNextPath, SESSION_COOKIE, verifySessionToken } from './lib/session'
  */
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  if (pathname === '/login') return NextResponse.next();
+  // The sign-in pages themselves, and Google's two-step sign-in (#28 item 10).
+  if (
+    pathname === '/login' ||
+    pathname === '/auth/google' ||
+    pathname === '/auth/google/callback'
+  ) {
+    return NextResponse.next();
+  }
 
   const config = authConfig();
   const signedIn =

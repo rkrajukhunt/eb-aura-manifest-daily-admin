@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 
 import { parseAppConfigForm, PLATFORM_LABELS, type AppConfigField } from '@/lib/app-config';
-import { requireAdmin } from '@/lib/auth';
+import { adminIdentity, requireAdmin } from '@/lib/auth';
 import { invalidateQueryCache } from '@/lib/cache';
 import { updateAppConfig } from '@/lib/db';
 import { getAppConfigs } from '@/lib/queries';
@@ -79,7 +79,8 @@ export async function saveAppConfig(
   // can lock users out deserves to stand out in the log anyway.
   console.warn(
     `[admin/app-config] ${next.platform}: min ${saved.minVersion} → ${next.minVersion}, ` +
-      `latest ${saved.latestVersion} → ${next.latestVersion}`,
+      `latest ${saved.latestVersion} → ${next.latestVersion} ` +
+      `(by ${(await adminIdentity()) ?? 'shared password'})`,
   );
   invalidateQueryCache('app-config');
   revalidatePath('/app-config');

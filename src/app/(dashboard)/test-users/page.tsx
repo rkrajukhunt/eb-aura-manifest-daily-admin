@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Pagination } from '@/components/pagination';
 import { Badge, Card, EmptyState, PageHeader, Time } from '@/components/ui';
 import { AdminApiError, adminApiHost, adminApiState, listTestUsers } from '@/lib/admin-api';
-import { requireAdmin } from '@/lib/auth';
+import { adminIdentity, requireAdmin } from '@/lib/auth';
 import { getAdminActions } from '@/lib/queries';
 import {
   CANDIDATE_FILTERS,
@@ -112,6 +112,7 @@ export default async function TestUsersPage({
   searchParams: Promise<RawSearchParams>;
 }) {
   await requireAdmin();
+  const identity = await adminIdentity();
   const params = parseTestUserParams(await searchParams);
   const api = adminApiState();
 
@@ -189,7 +190,11 @@ export default async function TestUsersPage({
               </EmptyState>
             </Card>
           ) : (
-            <TestUsersTool key={`${params.filter}:${params.page}`} users={list.users} />
+            <TestUsersTool
+              key={`${params.filter}:${params.page}`}
+              users={list.users}
+              defaultActor={identity}
+            />
           )}
 
           <Pagination
@@ -207,7 +212,7 @@ export default async function TestUsersPage({
           title="Mark an account as internal"
           description="For the team, the App Review demo account and testers. Internal accounts count as Test in the numbers. An account with a live real purchase can’t be marked here (flag a paying team member by hand in SQL)."
         >
-          <MarkInternalForm />
+          <MarkInternalForm defaultActor={identity} />
         </Card>
       )}
 

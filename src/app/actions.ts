@@ -4,7 +4,7 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { endSession, startSession } from '@/lib/auth';
-import { authConfig } from '@/lib/env';
+import { authConfig, googleSignIn } from '@/lib/env';
 import { createRateLimiter } from '@/lib/rate-limit';
 import { passwordMatches, safeNextPath } from '@/lib/session';
 
@@ -29,6 +29,11 @@ export async function login(_previous: LoginState, formData: FormData): Promise<
   const config = authConfig();
   if (!config.ok) {
     return { error: 'Admin sign-in is not configured on this server yet.' };
+  }
+  // With Google sign-in on, the shared password is off unless kept on (#28 item 10).
+  const google = googleSignIn();
+  if (google.ok && !google.value.passwordLogin) {
+    return { error: 'Sign in with Google instead.' };
   }
 
   const key = await clientKey();
