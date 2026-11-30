@@ -1,7 +1,5 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
-
 import { AdminApiError, executeTestUsers, markInternal, previewTestUsers } from '@/lib/admin-api';
 import { adminIdentity, requireAdmin } from '@/lib/auth';
 import { invalidateQueryCache } from '@/lib/cache';
@@ -18,8 +16,9 @@ import {
 
 /**
  * Server Functions for the Test users page (#62). Each one checks the admin
- * session itself, then calls the backend — which checks every safety rule
- * again. Nothing here writes to the database.
+ * session itself, then calls the backend, which checks every safety rule
+ * again. Nothing here writes to the database. The audit names the signed-in
+ * Clerk admin. The page refetches its query after a run.
  */
 
 export type ActionResult<T> = { ok: true; value: T } | { ok: false; message: string };
@@ -59,7 +58,6 @@ export async function previewAction(
 export async function executeChunkAction(input: {
   token: string;
   confirm: string;
-  actor: string;
   userIds: string[];
   actionId?: string;
 }): Promise<ActionResult<ExecuteResult>> {
@@ -68,11 +66,7 @@ export async function executeChunkAction(input: {
   if (!ids || typeof input.token !== 'string' || typeof input.confirm !== 'string') {
     return { ok: false, message: 'Preview again and retry.' };
   }
-  // Signed in with Google: the audit names the account, not what was typed (#28 item 10).
-  const actor =
-    (await adminIdentity()) ?? (typeof input.actor === 'string' ? input.actor.trim() : '');
-  if (!actor || actor.length > 100)
-    return { ok: false, message: 'Enter your name (who is running this).' };
+  const actor = ((await adminIdentity()) ?? 'unknown admin').slice(0, 100);
   if (input.actionId !== undefined && !isUuid(input.actionId)) {
     return { ok: false, message: 'Preview again and retry.' };
   }
@@ -86,44 +80,37 @@ export async function executeChunkAction(input: {
       ...(input.actionId ? { actionId: input.actionId } : {}),
     });
     invalidateQueryCache();
-    if (value.status !== 'running') revalidatePath('/test-users');
     return { ok: true, value };
   } catch (error) {
     return failure(error);
   }
 }
 
-export interface MarkInternalState {
-  status: 'idle' | 'saved' | 'error';
-  message: string | null;
-}
-
-export async function markInternalAction(
-  _previous: MarkInternalState,
-  formData: FormData,
-): Promise<MarkInternalState> {
+/** Adds an account to internal_accounts through the backend. Changes no other data. */
+export async function markInternalAction(input: {
+  userId: string;
+  note: string;
+}): Promise<ActionResult<string>> {
   await requireAdmin();
-  const userId = String(formData.get('userId') ?? '').trim();
-  const note = String(formData.get('note') ?? '').trim();
-  const actor = (await adminIdentity()) ?? String(formData.get('actor') ?? '').trim();
+  const userId = String(input.userId ?? '').trim();
+  const note = String(input.note ?? '').trim();
+  const actor = ((await adminIdentity()) ?? 'unknown admin').slice(0, 100);
 
   if (!isUuid(userId))
-    return { status: 'error', message: 'Paste the user id (a UUID) from the user’s page.' };
-  if (!actor || actor.length > 100) return { status: 'error', message: 'Enter your name.' };
-  if (note.length > 200) return { status: 'error', message: 'Keep the note to 200 characters.' };
+    return { ok: false, message: 'Paste the user id (a UUID) from the user’s page.' };
+  if (note.length > 200) return { ok: false, message: 'Keep the note to 200 characters.' };
 
   try {
     const result = await markInternal({ userId, actor, ...(note ? { note } : {}) });
     invalidateQueryCache();
-    revalidatePath('/test-users');
     return {
-      status: 'saved',
-      message:
+      ok: true,
+      value:
         result.outcome === 'marked'
           ? 'Marked as internal. The account now counts as Test and appears in this list.'
           : 'This account was already internal.',
     };
   } catch (error) {
-    return { status: 'error', message: failure(error).message };
+    return failure(error);
   }
 }

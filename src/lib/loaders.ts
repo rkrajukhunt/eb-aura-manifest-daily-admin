@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { AdminApiError, adminApiHost, adminApiState, listTestUsers } from './admin-api';
 import { inrPerUsd, type AdsRange } from './ads';
 import { getAds } from './ads-queries';
 import type { AiUsageParams } from './ai-usage';
@@ -8,6 +9,7 @@ import {
   getAiCostSummary,
   getAiUsage,
   getAppConfigs,
+  getAdminActions,
   getAppSwitches,
   getTtsUsage,
   getDeviceBreakdown,
@@ -18,6 +20,13 @@ import {
   getUserAiUsage,
   getUserData,
 } from './queries';
+import {
+  CANDIDATE_PAGE_SIZE,
+  problemFrom,
+  type CandidateList,
+  type SetupProblem,
+  type TestUserParams,
+} from './test-users';
 
 /**
  * One loader per page: what its Server Component prefetches and what its GET
@@ -76,3 +85,37 @@ export async function loadAppConfig() {
   return { configs, switches };
 }
 export type AppConfigPageData = Awaited<ReturnType<typeof loadAppConfig>>;
+
+/**
+ * Test users: one page of candidates from the backend's admin API, or why it
+ * can't be reached (with the setup step to do now), and the audit log.
+ */
+export async function loadTestUsers(params: TestUserParams) {
+  const api = adminApiState();
+  let list: CandidateList | null = null;
+  let problem: SetupProblem | null = api.ok ? null : api.unset ? 'unset' : 'invalid';
+  let detail: string | null = null;
+  if (api.ok) {
+    try {
+      list = await listTestUsers(
+        params.filter,
+        CANDIDATE_PAGE_SIZE,
+        (params.page - 1) * CANDIDATE_PAGE_SIZE,
+      );
+    } catch (error) {
+      problem = error instanceof AdminApiError ? problemFrom(error.status, error.reason) : 'other';
+      detail = error instanceof AdminApiError ? error.message : null;
+    }
+  }
+  const audit = await getAdminActions().catch(() => null);
+  return {
+    apiReady: api.ok,
+    list,
+    problem,
+    detail,
+    apiProblems: api.ok ? [] : api.problems,
+    host: adminApiHost(),
+    audit,
+  };
+}
+export type TestUsersPageData = Awaited<ReturnType<typeof loadTestUsers>>;
