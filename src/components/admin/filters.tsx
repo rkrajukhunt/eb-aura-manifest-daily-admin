@@ -1,0 +1,137 @@
+'use client';
+
+import { Search, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { cn } from '@/lib/utils';
+
+/** A row of filter controls that wraps on narrow screens. */
+export function FilterBar({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn('flex flex-wrap items-center gap-2', className)}>{children}</div>;
+}
+
+/**
+ * A labelled select over a fixed list of options. `value` is the parsed
+ * value; choosing `defaultValue` clears the URL param.
+ */
+export function FilterSelect<V extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  label: string;
+  value: V;
+  options: readonly { value: V; label: string }[];
+  onChange: (value: V) => void;
+  className?: string;
+}) {
+  return (
+    <Select value={value} onValueChange={(next) => onChange(next as V)}>
+      <SelectTrigger size="sm" aria-label={label} className={cn('min-w-36', className)}>
+        <span className="text-muted-foreground">{label}:</span>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** Search box that reports its value after the admin stops typing (300 ms). */
+export function SearchInput({
+  value,
+  onChange,
+  placeholder = 'Search…',
+  className,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  className?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [synced, setSynced] = useState(value);
+  // Follow outside changes (back button, a quick filter) without fighting the user's typing.
+  if (value !== synced) {
+    setSynced(value);
+    setDraft(value);
+  }
+
+  useEffect(() => {
+    if (draft === value) return;
+    const id = window.setTimeout(() => onChange(draft), 300);
+    return () => window.clearTimeout(id);
+  }, [draft, value, onChange]);
+
+  return (
+    <div className={cn('relative w-full sm:w-72', className)}>
+      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        type="search"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        className="h-8 pr-8 pl-8"
+      />
+      {draft ? (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="absolute top-0 right-0 size-8"
+          onClick={() => setDraft('')}
+          aria-label="Clear search"
+        >
+          <X />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Pill buttons for one-click views ("Active · 24h", "Premium", …). */
+export function QuickFilters<T extends { label: string }>({
+  items,
+  isActive,
+  onSelect,
+}: {
+  items: readonly T[];
+  isActive: (item: T) => boolean;
+  onSelect: (item: T) => void;
+}) {
+  return (
+    <nav aria-label="Quick filters" className="flex flex-wrap gap-1.5">
+      {items.map((item) => {
+        const active = isActive(item);
+        return (
+          <Button
+            key={item.label}
+            variant={active ? 'default' : 'outline'}
+            size="sm"
+            className="h-7 rounded-full px-3 text-xs"
+            aria-pressed={active}
+            onClick={() => onSelect(item)}
+          >
+            {item.label}
+          </Button>
+        );
+      })}
+    </nav>
+  );
+}
