@@ -31,11 +31,28 @@ export interface AdminSession {
 export type AdminState =
   { status: 'admin'; session: AdminSession } | { status: 'signed-out' } | { status: 'not-admin' };
 
-/** The current visitor's standing. One Clerk lookup per request. */
+/**
+ * The current visitor's standing, once per request.
+ *
+ * Fast path: when the Clerk session token carries the admin's metadata and
+ * email (Clerk dashboard → Sessions → Customize session token, see README),
+ * the answer comes from the signed token alone, with no network call. A role
+ * change then applies within a minute, when Clerk refreshes the token.
+ * Otherwise one Clerk API lookup (`currentUser`) decides, which adds a round
+ * trip to every page change.
+ */
 export const adminState = cache(async (): Promise<AdminState> => {
   if (!clerkConfig().ok) return { status: 'signed-out' };
-  const { userId } = await auth();
+  const { userId, sessionClaims } = await auth();
   if (!userId) return { status: 'signed-out' };
+
+  const claims = sessionClaims as { metadata?: unknown; email?: unknown } | null;
+  if (claims?.metadata !== undefined && typeof claims.email === 'string' && claims.email) {
+    return hasAdminRole(claims.metadata)
+      ? { status: 'admin', session: { userId, identity: claims.email } }
+      : { status: 'not-admin' };
+  }
+
   const user = await currentUser();
   if (!user || !hasAdminRole(user.publicMetadata)) return { status: 'not-admin' };
   const email =

@@ -20,7 +20,7 @@ export default async function CostsPage({
   await requireAdmin();
   const params = parseCostParams(await searchParams);
   return (
-    <HydrationBoundary state={await prefetched(costsQuery(params), () => getCosts(params))}>
+    <HydrationBoundary state={prefetched(costsQuery(params), () => getCosts(params))}>
       <CostsView />
     </HydrationBoundary>
   );

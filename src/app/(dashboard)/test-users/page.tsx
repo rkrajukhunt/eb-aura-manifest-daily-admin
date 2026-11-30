@@ -20,9 +20,7 @@ export default async function TestUsersPage({
   await requireAdmin();
   const params = parseTestUserParams(await searchParams);
   return (
-    <HydrationBoundary
-      state={await prefetched(testUsersQuery(params), () => loadTestUsers(params))}
-    >
+    <HydrationBoundary state={prefetched(testUsersQuery(params), () => loadTestUsers(params))}>
       <TestUsersView />
     </HydrationBoundary>
   );

@@ -19,6 +19,11 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   // Builds stay self-contained: `next build` must not reach for the network.
   images: { unoptimized: true },
+  experimental: {
+    // Keep visited pages in the browser's router cache for 30 s, so going
+    // back to a page is instant; its query still refetches when stale.
+    staleTimes: { dynamic: 30 },
+  },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

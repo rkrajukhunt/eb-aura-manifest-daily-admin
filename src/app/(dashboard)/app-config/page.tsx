@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: 'App versions & switches' };
 export default async function AppConfigPage() {
   await requireAdmin();
   return (
-    <HydrationBoundary state={await prefetched(appConfigQuery(), loadAppConfig)}>
+    <HydrationBoundary state={prefetched(appConfigQuery(), loadAppConfig)}>
       <AppConfigView />
     </HydrationBoundary>
   );

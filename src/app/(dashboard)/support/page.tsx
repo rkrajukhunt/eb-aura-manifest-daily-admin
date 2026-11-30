@@ -26,7 +26,7 @@ export default async function SupportPage({
   await requireAdmin();
   const params = parseSupportParams(await searchParams);
   return (
-    <HydrationBoundary state={await prefetched(supportQuery(params), () => loadSupport(params))}>
+    <HydrationBoundary state={prefetched(supportQuery(params), () => loadSupport(params))}>
       <SupportView />
     </HydrationBoundary>
   );

@@ -13,14 +13,16 @@ import { makeQueryClient } from './query-client';
 export const getServerQueryClient = cache(makeQueryClient);
 
 /**
- * Prefetches one page's query on the server (calling the loader directly, not
- * the Route Handler) and returns the state for <HydrationBoundary>.
+ * Starts one page's query on the server (calling the loader directly, not the
+ * Route Handler) without waiting for it, and returns the state for
+ * <HydrationBoundary>. The pending query streams to the browser, so the page
+ * shell paints at once and the data fills in when Postgres answers.
  */
-export async function prefetched<T>(
+export function prefetched<T>(
   options: { queryKey: QueryKey },
   queryFn: () => Promise<T>,
-): Promise<DehydratedState> {
+): DehydratedState {
   const queryClient = getServerQueryClient();
-  await queryClient.prefetchQuery({ queryKey: options.queryKey, queryFn });
+  void queryClient.prefetchQuery({ queryKey: options.queryKey, queryFn });
   return dehydrate(queryClient);
 }

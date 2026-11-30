@@ -183,7 +183,7 @@ Admins sign in with [Clerk](https://clerk.com). Only people you invite can get i
 1. Create a Clerk application (one for development, one for production) and copy its keys into `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` (locally in `.env.local`, in production in the host's environment variables).
 2. **Turn sign-up off:** Configure → Restrictions → Sign-up mode → **Restricted**. Accounts then exist only when you invite them (Users → Invite).
 3. **Mark admins:** for each admin, Users → the user → Metadata → Public: `{"role": "admin"}`. Anyone without it is turned away at `/not-authorized`, even if they have an account.
-4. Optional, faster checks in the proxy: Sessions → Customize session token → `{"metadata": "{{user.public_metadata}}"}`. Without it, the role is checked on the server for every page (one Clerk API call per request).
+4. **Recommended, for fast page changes:** Sessions → Customize session token → `{"metadata": "{{user.public_metadata}}", "email": "{{user.primary_email_address}}"}`. The proxy and the server then read the role and email from the signed token. Without it, every page change waits on one extra Clerk API call. A role change applies within about a minute, when Clerk refreshes the token.
 5. Optional: under User & authentication, allow only Google and require MFA.
 
 The admin's email from Clerk is what the Test users audit log and the app-versions server log record.
