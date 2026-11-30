@@ -1,13 +1,17 @@
 import 'server-only';
 
+import { inrPerUsd, type AdsRange } from './ads';
+import { getAds } from './ads-queries';
 import type { AiUsageParams } from './ai-usage';
-import type { UserDataPages, UserDetailPages } from './params';
+import type { SupportParams, UserDataPages, UserDetailPages } from './params';
 import {
   getAiCostSummary,
   getAiUsage,
   getTtsUsage,
   getDeviceBreakdown,
   getOverview,
+  getSupportMessages,
+  getWebSupportMessages,
   getUser,
   getUserAiUsage,
   getUserData,
@@ -48,3 +52,18 @@ export async function loadAiUsage(params: AiUsageParams) {
   return { llm, tts };
 }
 export type AiUsagePageData = Awaited<ReturnType<typeof loadAiUsage>>;
+
+/** One support inbox: the app's (null = table not there yet) or the website's. */
+export async function loadSupport(params: SupportParams) {
+  return params.source === 'web'
+    ? { source: 'web' as const, web: await getWebSupportMessages(params) }
+    : { source: 'app' as const, app: await getSupportMessages(params) };
+}
+export type SupportPageData = Awaited<ReturnType<typeof loadSupport>>;
+
+/** The Ads page, with the stated INR-per-USD rate its blended ROAS uses (a server setting). */
+export async function loadAds(range: AdsRange) {
+  const data = await getAds(range);
+  return { ...data, inrPerUsd: inrPerUsd(process.env.ADS_INR_PER_USD) };
+}
+export type AdsPageData = Awaited<ReturnType<typeof loadAds>>;
