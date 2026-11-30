@@ -36,6 +36,8 @@ export function DataTable<TData, TValue = unknown>({
   getRowId,
   emptyMessage = 'No rows.',
   manualSorting = false,
+  sorting: controlledSorting,
+  onSortingChange,
   rowSelection,
   onRowSelectionChange,
   enableRowSelection,
@@ -49,6 +51,9 @@ export function DataTable<TData, TValue = unknown>({
   getRowId?: (row: TData, index: number) => string;
   emptyMessage?: ReactNode;
   manualSorting?: boolean;
+  /** Controlled sorting, for a list sorted in SQL with the sort in the URL. */
+  sorting?: SortingState;
+  onSortingChange?: OnChangeFn<SortingState>;
   rowSelection?: RowSelectionState;
   onRowSelectionChange?: OnChangeFn<RowSelectionState>;
   enableRowSelection?: boolean | ((row: { original: TData }) => boolean);
@@ -65,8 +70,8 @@ export function DataTable<TData, TValue = unknown>({
   const table = useReactTable({
     data,
     columns,
-    state: { sorting, ...(rowSelection ? { rowSelection } : {}) },
-    onSortingChange: setSorting,
+    state: { sorting: controlledSorting ?? sorting, ...(rowSelection ? { rowSelection } : {}) },
+    onSortingChange: onSortingChange ?? setSorting,
     ...(onRowSelectionChange ? { onRowSelectionChange } : {}),
     enableRowSelection: enableRowSelection ?? false,
     manualSorting,
