@@ -6,7 +6,9 @@ import { toast } from 'sonner';
 
 import { appConfigQuery } from '@/queries/app-config';
 
-import type { FormValues, SaveResult } from './actions';
+import type { FormValues } from '@/lib/form-values';
+
+import type { SaveResult } from './actions';
 
 /**
  * A save through a server action: toasts the answer, keeps the server's

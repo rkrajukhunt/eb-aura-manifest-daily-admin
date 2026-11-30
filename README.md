@@ -194,7 +194,7 @@ App Review, TestFlight and Play license testers (and the team) pile up in produc
 
 **Who is listed.** Accounts whose `subscription_state.is_sandbox` is true and/or that are in `internal_accounts`. The list is only a suggestion: `is_sandbox` describes the current subscription, so a real customer who once tested can appear. Nothing is ever deleted automatically.
 
-**The flow.** Select (up to 50) → **Preview** (a dry run: rows per table, audio files, and who is protected and why) → type your name and the phrase (`DELETE 7 USERS`) → per-user result. The run is sent in chunks of 5 users, so no request outlasts a proxy timeout; if the connection drops, **Continue** picks up where it stopped.
+**The flow.** Tick rows in the table (up to 50) → **Clean up** opens a dialog: choose delete or reset → **Preview** (a dry run: rows per table, audio files, and who is protected and why) → type the phrase (`DELETE 7 USERS`) → per-user result with a progress bar. The audit log records the signed-in Clerk admin. The run is sent in chunks of 5 users, so no request outlasts a proxy timeout; if the connection drops, **Continue** picks up where it stopped.
 
 **Two actions.**
 
@@ -234,11 +234,15 @@ The app is an ordinary Next.js server: `pnpm build`, then `pnpm start`. Deploy i
 pnpm lint
 pnpm typecheck
 pnpm test          # node --test over src/**/*.test.ts
+pnpm build && pnpm e2e   # Playwright smoke tests against the production build
 pnpm format        # prettier, config in config/prettier.config.js
 
 ```
 
-- **UI:** shadcn/ui on Tailwind v4 with the default theme (`src/app/theme.css`, components in `src/components/ui`). Data fetching uses TanStack Query, URL filters use nuqs. Pages not yet migrated live in `src/app/(dashboard)/(legacy)/` and still use the old stylesheet (`src/app/globals.css`) until the migration finishes.
+- **UI:** shadcn/ui on Tailwind v4 with the default neutral theme (`src/app/theme.css`, primitives in `src/components/ui`, shared admin pieces such as `PageHeader`, `SectionCard`, `StatCard`, filters and `FormField` in `src/components/admin`). Tables use one `DataTable` on TanStack Table (`src/components/data-table`).
+- **How a page loads data:** the Server Component parses the URL, prefetches the page's query by calling its loader directly (`src/lib/loaders.ts`), and hands it to the browser with `<HydrationBoundary>`. The client view reads the same query with `useQuery` (`src/queries/<page>.ts`), which refetches from an admin-only GET Route Handler at `/api/admin/<page>`. Filters live in the URL through nuqs (`useListParams`), parsed by the same `parseXParams` function on the server, in the Route Handler and in the browser.
+- **Writes:** App versions, switches and Test users save through Server Functions called from `useMutation`; forms use TanStack Form, confirmations use AlertDialog or Dialog, and results show as sonner toasts. Every Server Function checks the admin session itself.
 - **Config:** the TypeScript, ESLint and Prettier bases live in `config/` and belong to this repo alone.
 - **SQL references:** comments and empty states point at files in the backend repo (for example `supabase/migrations/…` or `apps/backend/src/…`). Those paths are in `eb-aura-manifest-daily`, not here.
-- **Tests:** the pure modules (`activity`, `app-config`, `devices`, `session`, `params`, `plan`, `format`, `rate-limit`, `env`) run under Node's built-in test runner. That is why they import each other with explicit `.ts` extensions.
+- **Tests:** the pure modules in `src/lib` (`*.test.ts`) run under Node's built-in test runner. That is why they import each other with explicit `.ts` extensions, and why logic that hooks and Server Functions share (`url-state.ts`, `form-values.ts`) lives there.
+- **Smoke tests:** `e2e/smoke.spec.ts` runs with no Clerk keys and no database. It checks that only `/sign-in` is reachable, that there is no sign-up page, that every page and `/api/admin` route turns a signed-out visitor away, and that the security headers are set. Run `pnpm build` first.

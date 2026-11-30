@@ -14,7 +14,6 @@ import {
   parseUserDataParams,
   parseUserDetailParams,
   parseUserListParams,
-  withParams,
 } from './params.ts';
 import { planStatus } from './plan.ts';
 
@@ -120,16 +119,10 @@ describe('likePattern', () => {
   });
 });
 
-describe('isUuid / withParams', () => {
+describe('isUuid', () => {
   it('recognises user ids', () => {
     assert.equal(isUuid('0b6c1f2e-1111-4222-8333-444455556666'), true);
     assert.equal(isUuid('0b6c1f2e'), false);
-  });
-
-  it('builds clean query strings', () => {
-    assert.equal(withParams({ q: 'a b', page: 1 }, { page: 2 }), '?q=a+b&page=2');
-    assert.equal(withParams({ q: '' }, { system: false }), '');
-    assert.equal(withParams({}, { system: true }), '?system=1');
   });
 });
 

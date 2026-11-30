@@ -211,18 +211,3 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function isUuid(value: string): boolean {
   return UUID.test(value);
 }
-
-/** Builds a query string from the current params with some keys replaced. */
-export function withParams(
-  base: Record<string, string | number | boolean | undefined>,
-  changes: Record<string, string | number | boolean | undefined>,
-): string {
-  const merged = { ...base, ...changes };
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(merged)) {
-    if (value === undefined || value === '' || value === false) continue;
-    search.set(key, value === true ? '1' : String(value));
-  }
-  const text = search.toString();
-  return text ? `?${text}` : '';
-}

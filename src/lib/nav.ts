@@ -54,6 +54,3 @@ export const NAV: { label: string; links: NavLink[] }[] = [
     ],
   },
 ];
-
-/** Every dashboard route, for background prefetching. */
-export const NAV_ROUTES: string[] = NAV.flatMap((group) => group.links.map((link) => link.href));

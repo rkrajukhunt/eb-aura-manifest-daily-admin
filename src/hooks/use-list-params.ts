@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from 'react';
 
 import type { RawSearchParams } from '@/lib/params';
+import { listParamChanges, unlessDefault } from '@/lib/url-state';
 
 import { useUrlParams } from './use-url-params';
 
@@ -30,14 +31,7 @@ export function useListParams<K extends string, T>(
 
   const update = useCallback(
     (changes: Partial<Record<K, string | null>>) => {
-      const next: Partial<Record<K, string | null>> = {};
-      if ((keys as readonly string[]).includes('page') && !('page' in changes)) {
-        next['page' as K] = null;
-      }
-      for (const [key, value] of Object.entries(changes) as [K, string | null | undefined][]) {
-        next[key] = value === '' || value === undefined ? null : value;
-      }
-      void setRaw(next as Parameters<typeof setRaw>[0]);
+      void setRaw(listParamChanges(keys, changes) as Parameters<typeof setRaw>[0]);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [setRaw],
@@ -46,7 +40,4 @@ export function useListParams<K extends string, T>(
   return { params, raw, update };
 }
 
-/** `null` when `value` is the default, so the URL stays clean. */
-export function unlessDefault<V extends string>(value: V, fallback: V): V | null {
-  return value === fallback ? null : value;
-}
+export { unlessDefault };

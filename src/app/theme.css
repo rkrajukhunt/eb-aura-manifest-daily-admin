@@ -1,21 +1,7 @@
-/*
- * Tailwind v4 + shadcn/ui, with shadcn's default (neutral) theme.
- *
- * The old hand-written stylesheet (globals.css) is imported into its own
- * `legacy` cascade layer, placed after Tailwind's base layer and before its
- * components and utilities. So during the migration:
- *   - legacy rules still beat Tailwind's reset (preflight), so pages that
- *     have not moved yet look the same;
- *   - Tailwind utilities beat legacy rules, so shadcn components render as
- *     designed wherever they are used.
- * globals.css goes away once the last module has moved (phase 5).
- */
-
-@layer theme, base, legacy, components, utilities;
+/* Tailwind v4 + shadcn/ui, with shadcn's default (neutral) theme. */
 
 @import 'tailwindcss';
 @import 'tw-animate-css';
-@import './globals.css' layer(legacy);
 
 :root {
   --radius: 0.625rem;
@@ -131,11 +117,10 @@
   * {
     @apply border-border outline-ring/50;
   }
-}
-
-/* In `components`, so it beats the legacy body colours (bone) underneath. */
-@layer components {
+  html {
+    color-scheme: light dark;
+  }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
   }
 }

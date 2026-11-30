@@ -4,6 +4,7 @@ import { parseAppConfigForm, PLATFORM_LABELS, type AppConfigField } from '@/lib/
 import { adminIdentity, requireAdmin } from '@/lib/auth';
 import { invalidateQueryCache } from '@/lib/cache';
 import { updateAppConfig, updateAppSwitches } from '@/lib/db';
+import { formLike, type FormValues } from '@/lib/form-values';
 import { getAppConfigs } from '@/lib/queries';
 import { ACTOR_MAX, parseSwitchesForm, type SwitchField } from '@/lib/switches';
 
@@ -12,20 +13,6 @@ export interface SaveResult<F extends string> {
   ok: boolean;
   message: string;
   errors: Partial<Record<F, string>>;
-}
-
-/** The form's values, as the parsers in lib read them (the same names the old form posted). */
-export type FormValues = Record<string, string | boolean>;
-
-/** Plain values → the FormData-like `get` the parsers take. Booleans become checkbox values. */
-function formLike(values: FormValues) {
-  return {
-    get(name: string): string | null {
-      const value = values[name];
-      if (value === undefined || value === false) return null;
-      return value === true ? 'on' : value;
-    },
-  };
 }
 
 const fail = <F extends string>(
