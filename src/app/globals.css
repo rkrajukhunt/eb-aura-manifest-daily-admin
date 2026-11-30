@@ -1406,6 +1406,16 @@ a.user-cell:hover .user-name {
   border-bottom: 1px solid var(--line);
 }
 
+/* Funnel step bar: a thin line under the label, its width the share of sign-ups. */
+.funnel-bar {
+  display: block;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: var(--ember, currentColor);
+  opacity: 0.6;
+}
+
 .pagination {
   display: flex;
   align-items: center;

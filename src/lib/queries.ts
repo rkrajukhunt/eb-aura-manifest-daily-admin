@@ -22,6 +22,8 @@ import {
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
+import { FUNNEL_RANGE_DAYS, type FunnelRange } from './funnel';
+import { screenRank } from './onboarding';
 import { NOTIF_RANGE_DAYS, type NotificationParams } from './notifications';
 import {
   SEGMENT_ORDER_SQL,
@@ -2696,6 +2698,138 @@ export async function getNotifications(params: NotificationParams): Promise<Noti
           sent_at: toIso(row.sent_at),
           opened_at: toIso(row.opened_at),
         })),
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Funnel and retention (#28, item 6)
+// ---------------------------------------------------------------------------
+
+export interface FunnelScreenCount {
+  screen_id: string;
+  users: number;
+}
+
+export interface RetentionCohort {
+  /** Monday of the sign-up week, YYYY-MM-DD (UTC). */
+  week: string;
+  /** Sunday of that week. */
+  week_end: string;
+  size: number;
+  d1: number;
+  d7: number;
+  d30: number;
+}
+
+export interface FunnelResult {
+  generatedAt: string;
+  signedUp: number;
+  startedOnboarding: number;
+  screens: FunnelScreenCount[];
+  finishedOnboarding: number;
+  letterReady: number;
+  letterKept: number;
+  subscribed: number;
+  cohorts: RetentionCohort[];
+}
+
+/** Last 12 weekly cohorts at most: older weeks add little and cost a lot. */
+const RETENTION_WEEKS = 12;
+
+export async function getFunnel(params: { range: FunnelRange }): Promise<FunnelResult> {
+  return cachedQuery(`funnel:${params.range}`, () =>
+    readOnly(async (query) => {
+      const days = FUNNEL_RANGE_DAYS[params.range];
+      const since = days === null ? '1970-01-01T00:00:00Z' : hoursAgo(days * 24);
+      // Signed-in (not anonymous), not a test account, signed up since $1.
+      const cohortCte = `cohort as materialized (
+           select u.id as user_id, u.created_at
+             from auth.users u
+            where u.created_at >= $1::timestamptz
+              and not coalesce(u.is_anonymous, false)
+              and not ${testAccountSql('u.id')}
+         )`;
+
+      const [counts] = await query<{
+        signed_up: number;
+        started: number;
+        finished: number;
+        letter_ready: number;
+        letter_kept: number;
+        subscribed: number;
+      }>(
+        `with ${cohortCte}
+         select count(*)::int as signed_up,
+                count(*) filter (where exists (select 1 from public.onboarding_answers oa
+                                               where oa.user_id = c.user_id))::int as started,
+                count(*) filter (where exists (select 1 from public.profiles p
+                                               where p.user_id = c.user_id
+                                                 and p.onboarding_completed_at is not null))::int as finished,
+                count(*) filter (where exists (select 1 from public.moments m
+                                               where m.user_id = c.user_id and m.type = 'letter'
+                                                 and m.status = 'ready'))::int as letter_ready,
+                count(*) filter (where exists (select 1 from public.moments m
+                                               where m.user_id = c.user_id and m.type = 'letter'
+                                                 and m.favorited_at is not null))::int as letter_kept,
+                count(*) filter (where exists (select 1 from public.subscription_state s
+                                               where s.user_id = c.user_id
+                                                 and (s.product_id is not null or s.entitlement = 'premium'
+                                                      or s.lapsed_at is not null)))::int as subscribed
+           from cohort c`,
+        [since],
+      );
+
+      const screens = await query<FunnelScreenCount>(
+        `with ${cohortCte}
+         select oa.screen_id, count(distinct oa.user_id)::int as users
+           from public.onboarding_answers oa
+           join cohort c on c.user_id = oa.user_id
+          group by oa.screen_id`,
+        [since],
+      );
+
+      // Active on day N = any user action (not a system event) on the Nth day
+      // after sign-up. Weeks start Monday, UTC.
+      const activity = activityUnionSql({ sinceParam: 1, includeSystem: false });
+      const cohorts = await query<RetentionCohort>(
+        `with ${cohortCte},
+         weeks as (
+           select c.user_id, c.created_at,
+                  date_trunc('week', c.created_at at time zone 'UTC')::date as week
+             from cohort c
+            where c.created_at >= date_trunc('week', now() at time zone 'UTC') - interval '${RETENTION_WEEKS - 1} weeks'
+         ),
+         act as materialized (
+           select distinct a.user_id,
+                  floor(extract(epoch from (a.at - w.created_at)) / 86400)::int as day
+             from (${activity}) a
+             join weeks w on w.user_id = a.user_id
+            where a.action <> 'signed_up'
+         )
+         select to_char(w.week, 'YYYY-MM-DD') as week,
+                to_char(w.week + 6, 'YYYY-MM-DD') as week_end,
+                count(*)::int as size,
+                count(*) filter (where exists (select 1 from act where act.user_id = w.user_id and act.day = 1))::int as d1,
+                count(*) filter (where exists (select 1 from act where act.user_id = w.user_id and act.day = 7))::int as d7,
+                count(*) filter (where exists (select 1 from act where act.user_id = w.user_id and act.day = 30))::int as d30
+           from weeks w
+          group by w.week
+          order by w.week desc`,
+        [since],
+      );
+
+      return {
+        generatedAt: new Date().toISOString(),
+        signedUp: counts?.signed_up ?? 0,
+        startedOnboarding: counts?.started ?? 0,
+        screens: [...screens].sort((a, b) => screenRank(a.screen_id) - screenRank(b.screen_id)),
+        finishedOnboarding: counts?.finished ?? 0,
+        letterReady: counts?.letter_ready ?? 0,
+        letterKept: counts?.letter_kept ?? 0,
+        subscribed: counts?.subscribed ?? 0,
+        cohorts,
       };
     }),
   );
