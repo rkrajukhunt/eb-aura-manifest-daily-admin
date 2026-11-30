@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { describeChange, parseSwitchesForm, SWITCH_MESSAGE_MAX } from './switches.ts';
+
+function form(values: Record<string, string>) {
+  return { get: (name: string) => values[name] ?? null };
+}
+
+const BASE = { updatedBy: 'Mehul', revision: '2026-11-30 10:00:00+00' };
+
+describe('parseSwitchesForm (#28 item 9)', () => {
+  it('reads checkboxes as on only when sent, and blank messages as null', () => {
+    const parsed = parseSwitchesForm(
+      form({ ...BASE, maintenanceEnabled: 'on', maintenanceMessage: '  ', ttsProvider: 'default' }),
+    );
+    assert.deepEqual(parsed, {
+      ok: true,
+      value: {
+        maintenanceEnabled: true,
+        maintenanceMessage: null,
+        ambientMusicEnabled: false,
+        generationPaused: false,
+        generationPausedMessage: null,
+        ttsProvider: null,
+        updatedBy: 'Mehul',
+        revision: '2026-11-30 10:00:00+00',
+      },
+    });
+  });
+
+  it('accepts a known voice provider and trimmed messages', () => {
+    const parsed = parseSwitchesForm(
+      form({
+        ...BASE,
+        ambientMusicEnabled: 'on',
+        generationPaused: 'on',
+        generationPausedMessage: '  Back at 6  ',
+        ttsProvider: 'openai',
+      }),
+    );
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.value.ttsProvider, 'openai');
+      assert.equal(parsed.value.generationPausedMessage, 'Back at 6');
+      assert.equal(parsed.value.generationPaused, true);
+    }
+  });
+
+  it('refuses an unknown provider, an over-long message, and a missing name', () => {
+    const parsed = parseSwitchesForm(
+      form({
+        revision: 'r',
+        ttsProvider: 'someone-else',
+        maintenanceMessage: 'x'.repeat(SWITCH_MESSAGE_MAX + 1),
+      }),
+    );
+    assert.equal(parsed.ok, false);
+    if (!parsed.ok) {
+      assert.ok(parsed.errors.ttsProvider);
+      assert.ok(parsed.errors.maintenanceMessage);
+      assert.ok(parsed.errors.updatedBy);
+    }
+  });
+
+  it('needs the revision it was loaded with', () => {
+    const parsed = parseSwitchesForm(form({ updatedBy: 'Mehul' }));
+    assert.equal(parsed.ok, false);
+    if (!parsed.ok) assert.ok(parsed.errors.revision);
+  });
+});
+
+describe('describeChange', () => {
+  it('says what was turned on or off, and what was edited', () => {
+    const before = {
+      maintenance_enabled: false,
+      ambient_music_enabled: true,
+      generation_paused: false,
+      tts_provider: null,
+      maintenance_message: null,
+      generation_paused_message: null,
+    };
+    const after = {
+      ...before,
+      maintenance_enabled: true,
+      ambient_music_enabled: false,
+      tts_provider: 'openai',
+      generation_paused_message: 'Back soon',
+    };
+    assert.deepEqual(describeChange(before, after), [
+      'Maintenance banner on',
+      'Ambient music off',
+      'Voice: OpenAI',
+      'Pause message edited',
+    ]);
+  });
+
+  it('says nothing for no change', () => {
+    assert.deepEqual(describeChange({ generation_paused: true }, { generation_paused: true }), []);
+  });
+});

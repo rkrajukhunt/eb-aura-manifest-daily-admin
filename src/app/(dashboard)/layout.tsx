@@ -22,7 +22,7 @@ const LINKS = [
   { href: '/costs', label: 'Voice & storage', icon: '♪' },
   { href: '/support', label: 'Support', icon: '✉' },
   { href: '/ads', label: 'Ads', icon: '▲' },
-  { href: '/app-config', label: 'App versions', icon: '⇪' },
+  { href: '/app-config', label: 'App versions & switches', icon: '⇪' },
   { href: '/test-users', label: 'Test users', icon: '⚑' },
 ];
 

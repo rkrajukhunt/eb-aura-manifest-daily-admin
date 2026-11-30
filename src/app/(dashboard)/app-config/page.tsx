@@ -3,15 +3,16 @@ import type { Metadata } from 'next';
 import { Badge, Card, PageHeader, Time } from '@/components/ui';
 import { PLATFORM_LABELS } from '@/lib/app-config';
 import { requireAdmin } from '@/lib/auth';
-import { getAppConfigs } from '@/lib/queries';
+import { getAppConfigs, getAppSwitches } from '@/lib/queries';
 
 import { AppConfigForm } from './app-config-form';
+import { SwitchesForm } from './switches-form';
 
-export const metadata: Metadata = { title: 'App versions' };
+export const metadata: Metadata = { title: 'App versions & switches' };
 
 export default async function AppConfigPage() {
   await requireAdmin();
-  const configs = await getAppConfigs();
+  const [configs, switches] = await Promise.all([getAppConfigs(), getAppSwitches()]);
 
   if (!configs) {
     return (
@@ -72,6 +73,62 @@ export default async function AppConfigPage() {
           </Card>
         ))}
       </div>
+
+      <h2 className="section-title">Switches</h2>
+      {switches === null ? (
+        <div className="notice notice-warn" role="status">
+          <strong>The app_switches table isn’t on this database yet.</strong>
+          <p>
+            It is created by the migration <code>20261130010000_app_switches.sql</code>, which runs
+            on the next backend deploy.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-2">
+          <Card
+            title="Kill switches"
+            description={
+              <>
+                Turn things off without an app release. Reaches the apps and the backend within
+                about a minute
+                {switches.row.updatedBy ? (
+                  <>
+                    {' '}
+                    · last changed by {switches.row.updatedBy}{' '}
+                    <Time iso={switches.row.updatedAt} timeZone={switches.timeZone} now={now} />
+                  </>
+                ) : null}
+              </>
+            }
+            action={
+              switches.row.maintenanceEnabled || switches.row.generationPaused ? (
+                <Badge tone="danger">Something is switched off</Badge>
+              ) : undefined
+            }
+          >
+            <SwitchesForm row={switches.row} />
+          </Card>
+          <Card title="Change log" description="Every save, newest first (last 10)" flush>
+            {switches.changes.length === 0 ? (
+              <p className="muted card-note">No changes yet.</p>
+            ) : (
+              <ul className="list">
+                {switches.changes.map((change) => (
+                  <li key={change.id} className="list-row list-row-top">
+                    <span>
+                      {change.changes.length > 0 ? change.changes.join(' · ') : 'Saved, no change'}
+                      <span className="muted small block">{change.changedBy ?? 'unknown'}</span>
+                    </span>
+                    <span className="list-meta muted">
+                      <Time iso={change.changedAt} timeZone={switches.timeZone} now={now} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+      )}
     </>
   );
 }

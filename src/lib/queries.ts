@@ -22,6 +22,7 @@ import {
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
+import { describeChange, type AppSwitchesRow, type SwitchTtsProvider } from './switches';
 import { COST_RANGE_DAYS, type CostRange } from './costs';
 import { QUALITY_RANGE_DAYS, type QualityRange } from './quality';
 import { FUNNEL_RANGE_DAYS, type FunnelRange } from './funnel';
@@ -3113,5 +3114,87 @@ export async function getCosts(params: { range: CostRange }): Promise<CostsResul
 
       return { timeZone, generatedAt: new Date().toISOString(), voice, storage };
     }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Kill switches (#28, item 9)
+// ---------------------------------------------------------------------------
+
+export interface AppSwitchChange {
+  id: number;
+  changedBy: string | null;
+  changedAt: string;
+  changes: string[];
+}
+
+export interface AppSwitchesResult {
+  row: AppSwitchesRow;
+  changes: AppSwitchChange[];
+  timeZone: string;
+  generatedAt: string;
+}
+
+/** The switches and the last 10 changes, or null before the migration has run. */
+export async function getAppSwitches(options?: {
+  fresh?: boolean;
+}): Promise<AppSwitchesResult | null> {
+  return cachedQuery(
+    'app-switches',
+    () =>
+      readOnly(async (query, { timeZone }) => {
+        if (!(await tableExists(query, 'public.app_switches'))) return null;
+        const [row] = await query<{
+          maintenance_enabled: boolean;
+          maintenance_message: string | null;
+          ambient_music_enabled: boolean;
+          generation_paused: boolean;
+          generation_paused_message: string | null;
+          tts_provider: SwitchTtsProvider | null;
+          updated_by: string | null;
+          updated_at: string;
+          revision: string;
+        }>(
+          `select maintenance_enabled, maintenance_message, ambient_music_enabled,
+                  generation_paused, generation_paused_message, tts_provider, updated_by,
+                  updated_at, updated_at::text as revision
+             from public.app_switches where id = 1`,
+        );
+        if (!row) return null;
+        const log = (await tableExists(query, 'public.app_switch_log'))
+          ? await query<{
+              id: number;
+              changed_by: string | null;
+              changed_at: string;
+              old_values: Record<string, unknown>;
+              new_values: Record<string, unknown>;
+            }>(
+              `select id, changed_by, changed_at, old_values, new_values
+                 from public.app_switch_log order by changed_at desc, id desc limit 10`,
+            )
+          : [];
+        return {
+          row: {
+            maintenanceEnabled: row.maintenance_enabled,
+            maintenanceMessage: row.maintenance_message,
+            ambientMusicEnabled: row.ambient_music_enabled,
+            generationPaused: row.generation_paused,
+            generationPausedMessage: row.generation_paused_message,
+            ttsProvider: row.tts_provider,
+            updatedBy: row.updated_by,
+            updatedAt: toIso(row.updated_at),
+            revision: row.revision,
+          },
+          changes: log.map((entry) => ({
+            id: Number(entry.id),
+            changedBy: entry.changed_by,
+            changedAt: toIso(entry.changed_at),
+            changes: describeChange(entry.old_values, entry.new_values),
+          })),
+          timeZone,
+          generatedAt: new Date().toISOString(),
+        };
+      }),
+    { freshMs: 30_000, staleMs: 180_000, ...(options?.fresh ? { fresh: true } : {}) },
   );
 }

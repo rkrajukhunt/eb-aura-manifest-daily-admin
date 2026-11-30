@@ -6,6 +6,7 @@ import pg from 'pg';
 
 import { invalidateQueryCache } from './cache';
 import { ConfigError, dbConfig, webDbConfig, type DbConfig } from './env';
+import type { AppSwitchesUpdate } from './switches';
 
 /**
  * The dashboard's only door into Aura's database — READ ONLY, with exactly
@@ -285,6 +286,46 @@ export async function updateAppConfig(input: AppConfigUpdate): Promise<'saved' |
         input.latestVersion,
         input.storeUrl,
         input.message,
+        input.revision,
+      ],
+    );
+    await client.query('commit');
+    return result.rowCount === 1 ? 'saved' : 'stale';
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Saves the kill switches (#28 item 9): the dashboard's second write, same
+ * shape as updateAppConfig. Applies only if the row still carries `revision`,
+ * so two admins can't silently overwrite each other; `updated_at` comes from
+ * the table's trigger, and another trigger copies every change into
+ * `app_switch_log` with `updated_by`.
+ */
+export async function updateAppSwitches(input: AppSwitchesUpdate): Promise<'saved' | 'stale'> {
+  const { pool } = getPool();
+  const client = await pool.connect();
+  try {
+    await client.query('begin transaction read write');
+    await client.query(`set local statement_timeout = '10s'`);
+    const result = await client.query(
+      `update public.app_switches
+          set maintenance_enabled = $1, maintenance_message = $2, ambient_music_enabled = $3,
+              generation_paused = $4, generation_paused_message = $5, tts_provider = $6,
+              updated_by = $7
+        where id = 1 and updated_at = $8::timestamptz`,
+      [
+        input.maintenanceEnabled,
+        input.maintenanceMessage,
+        input.ambientMusicEnabled,
+        input.generationPaused,
+        input.generationPausedMessage,
+        input.ttsProvider,
+        input.updatedBy,
         input.revision,
       ],
     );

@@ -1400,6 +1400,13 @@ a.user-cell:hover .user-name {
 }
 
 /* A short explanation at the top of a flush (edge-to-edge) card. */
+/* A heading between groups of cards on one page. */
+.section-title {
+  margin: 28px 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
 .card-note {
   margin: 0;
   padding: 12px 18px;
