@@ -12,6 +12,7 @@ export const dynamic = 'force-dynamic';
 const LINKS = [
   { href: '/', label: 'Overview', icon: '◎' },
   { href: '/users', label: 'Users', icon: '☰' },
+  { href: '/subscriptions', label: 'Subscriptions', icon: '◈' },
   { href: '/activity', label: 'Activity', icon: '↯' },
   { href: '/ai-usage', label: 'AI usage', icon: '✦' },
   { href: '/support', label: 'Support', icon: '✉' },

@@ -22,6 +22,13 @@ import {
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
+import {
+  SEGMENT_ORDER_SQL,
+  SEGMENT_SQL,
+  SUB_SEGMENTS,
+  type SubscriptionParams,
+  type SubSegment,
+} from './subscriptions';
 
 /**
  * Every query the dashboard reads with. All read-only (see db.ts — the one
@@ -2102,6 +2109,112 @@ export async function getUserAiUsage(id: string): Promise<UserAiUsage | null> {
           latency_ms: num(r.latency_ms),
           status: String(r.status),
           error_code: (r.error_code as string | null) ?? null,
+        })),
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Subscriptions (#28, item 2)
+// ---------------------------------------------------------------------------
+
+export interface SubscriptionRow {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  plan: PlanStatus;
+  product_id: string | null;
+  period_type: string | null;
+  expires_at: string | null;
+  will_renew: boolean;
+  last_event: string | null;
+  last_event_at: string | null;
+  lapsed_at: string | null;
+  is_sandbox: boolean;
+  rc_app_user_id: string | null;
+}
+
+export type SubscriptionCounts = Record<SubSegment, number>;
+
+export interface ProductCount {
+  product_id: string | null;
+  trial: number;
+  premium: number;
+  renewing: number;
+}
+
+export interface Subscriptions {
+  timeZone: string;
+  generatedAt: string;
+  pageSize: number;
+  counts: SubscriptionCounts;
+  products: ProductCount[];
+  rows: SubscriptionRow[];
+  total: number;
+}
+
+/** One row per account with a subscription record, its plan worked out like the rest of the panel. */
+const SUBSCRIPTION_ROWS_CTE = `sub_rows as (
+  select s.user_id, u.email::text as email, p.name, ${PLAN_SQL} as plan,
+         s.product_id, s.period_type::text as period_type, s.expires_at, s.will_renew,
+         s.last_event, s.last_event_at, s.lapsed_at, s.is_sandbox, s.rc_app_user_id, s.updated_at
+    from public.subscription_state s
+    join auth.users u on u.id = s.user_id
+    left join public.profiles p on p.user_id = s.user_id
+)`;
+
+export async function getSubscriptions(params: SubscriptionParams): Promise<Subscriptions> {
+  return cachedQuery(`subscriptions:${JSON.stringify(params)}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const [countRow] = await query<SubscriptionCounts>(
+        `with ${SUBSCRIPTION_ROWS_CTE}
+         select ${SUB_SEGMENTS.map(
+           (segment) => `count(*) filter (where ${SEGMENT_SQL[segment]})::int as ${segment}`,
+         ).join(',\n                ')}
+           from sub_rows r`,
+      );
+
+      const products = await query<ProductCount>(
+        `with ${SUBSCRIPTION_ROWS_CTE}
+         select r.product_id,
+                count(*) filter (where r.plan = 'trial')::int as trial,
+                count(*) filter (where r.plan = 'premium')::int as premium,
+                count(*) filter (where r.plan in ('premium', 'trial') and r.will_renew)::int as renewing
+           from sub_rows r
+          where r.plan in ('premium', 'trial')
+          group by r.product_id
+          order by count(*) desc, r.product_id nulls last`,
+      );
+
+      const offset = pageOffset(params.page);
+      const rows = await query<SubscriptionRow & { total: number }>(
+        `with ${SUBSCRIPTION_ROWS_CTE}
+         select r.user_id, r.email, r.name, r.plan, r.product_id, r.period_type, r.expires_at,
+                r.will_renew, r.last_event, r.last_event_at, r.lapsed_at, r.is_sandbox,
+                r.rc_app_user_id, count(*) over ()::int as total
+           from sub_rows r
+          where ${SEGMENT_SQL[params.segment]}
+          order by ${SEGMENT_ORDER_SQL[params.segment]}
+          limit $1 offset $2`,
+        [PAGE_SIZE, offset],
+      );
+
+      const counts =
+        countRow ?? (Object.fromEntries(SUB_SEGMENTS.map((s) => [s, 0])) as SubscriptionCounts);
+      return {
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        pageSize: PAGE_SIZE,
+        counts,
+        products,
+        // An offset past the end still knows the total from the segment count.
+        total: rows[0]?.total ?? counts[params.segment] ?? 0,
+        rows: rows.map(({ total: _total, ...row }) => ({
+          ...row,
+          expires_at: toIso(row.expires_at),
+          last_event_at: toIso(row.last_event_at),
+          lapsed_at: toIso(row.lapsed_at),
         })),
       };
     }),
