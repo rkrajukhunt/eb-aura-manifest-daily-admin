@@ -187,7 +187,7 @@ the server log name a real person. Two-step verification is whatever their
 Google account enforces.
 
 1. Google Cloud Console → APIs & Services → Credentials → **Create OAuth client
-   ID** → *Web application*.
+   ID** → _Web application_.
 2. **Authorized redirect URI:** `<ADMIN_PUBLIC_URL>/auth/google/callback`, for
    example `https://admin.example.com/auth/google/callback` (and
    `http://localhost:3100/auth/google/callback` for local dev).
