@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { parseAuthConfig, parseDbConfig, parseWebDbConfig } from './env.ts';
+import { parseClerkConfig, parseDbConfig, parseWebDbConfig } from './env.ts';
 import { deviceFromUserAgent, formatPercent, initials, relativeTime } from './format.ts';
 import {
   isUuid,
@@ -17,7 +17,6 @@ import {
   withParams,
 } from './params.ts';
 import { planStatus } from './plan.ts';
-import { createRateLimiter } from './rate-limit.ts';
 
 describe('parseUserListParams', () => {
   it('defaults everything', () => {
@@ -181,30 +180,37 @@ describe('planStatus', () => {
 });
 
 describe('env parsing', () => {
-  it('reports missing auth variables by name only', () => {
-    const result = parseAuthConfig({});
+  it('reports missing Clerk keys by name only', () => {
+    const result = parseClerkConfig({});
     assert.equal(result.ok, false);
     if (!result.ok) {
-      assert.ok(result.problems.some((p) => p.startsWith('ADMIN_PASSWORD')));
-      assert.ok(result.problems.some((p) => p.startsWith('ADMIN_SESSION_SECRET')));
+      assert.ok(result.problems.some((p) => p.startsWith('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY')));
+      assert.ok(result.problems.some((p) => p.startsWith('CLERK_SECRET_KEY')));
     }
   });
 
-  it('rejects weak secrets without echoing them', () => {
-    const result = parseAuthConfig({ ADMIN_PASSWORD: 'short', ADMIN_SESSION_SECRET: 'tiny' });
+  it('rejects keys of the wrong kind without echoing them', () => {
+    const result = parseClerkConfig({
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'sk_test_secretvalue',
+      CLERK_SECRET_KEY: 'pk_test_publicvalue',
+    });
     assert.equal(result.ok, false);
-    if (!result.ok)
-      assert.ok(result.problems.every((p) => !p.includes('short') || p.startsWith('ADMIN')));
-    if (!result.ok) assert.ok(!result.problems.join(' ').includes('tiny'));
+    if (!result.ok) {
+      assert.equal(result.problems.length, 2);
+      assert.ok(!result.problems.join(' ').includes('secretvalue'));
+    }
+    const ok = parseClerkConfig({
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_abc',
+      CLERK_SECRET_KEY: 'sk_live_abc',
+    });
+    assert.equal(ok.ok, true);
   });
 
   it('treats blank values as unset and applies defaults', () => {
-    const auth = parseAuthConfig({
-      ADMIN_PASSWORD: 'a long enough password',
-      ADMIN_SESSION_SECRET: 'x'.repeat(32),
-      ADMIN_SESSION_HOURS: '',
-    });
-    assert.equal(auth.ok && auth.value.ADMIN_SESSION_HOURS, 12);
+    assert.equal(
+      parseClerkConfig({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: '', CLERK_SECRET_KEY: '' }).ok,
+      false,
+    );
 
     const db = parseDbConfig({
       DATABASE_URL: 'postgresql://u:p@localhost:5432/postgres',
@@ -264,27 +270,6 @@ describe('format', () => {
     assert.equal(deviceFromUserAgent('Aura/15 CFNetwork/1568 Darwin/24.0.0'), 'iPhone');
     assert.equal(deviceFromUserAgent('okhttp/4.12.0'), 'Android');
     assert.equal(deviceFromUserAgent(null), 'Unknown device');
-  });
-});
-
-describe('rate limiter', () => {
-  it('blocks after the limit and recovers after the window', () => {
-    const limiter = createRateLimiter(3, 1000);
-    assert.equal(limiter.attempt('ip', 0), true);
-    assert.equal(limiter.attempt('ip', 1), true);
-    assert.equal(limiter.attempt('ip', 2), true);
-    assert.equal(limiter.attempt('ip', 3), false);
-    assert.ok(limiter.retryAfterMs('ip', 3) > 0);
-    assert.equal(limiter.attempt('ip', 1001), true);
-  });
-
-  it('reset clears a key; keys are independent', () => {
-    const limiter = createRateLimiter(1, 1000);
-    limiter.attempt('a', 0);
-    assert.equal(limiter.attempt('a', 1), false);
-    assert.equal(limiter.attempt('b', 1), true);
-    limiter.reset('a');
-    assert.equal(limiter.attempt('a', 2), true);
   });
 });
 

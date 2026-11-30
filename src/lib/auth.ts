@@ -1,67 +1,62 @@
 import 'server-only';
 
-import { cache } from 'react';
-import { cookies } from 'next/headers';
+import { auth, currentUser } from '@clerk/nextjs/server';
 import { redirect } from 'next/navigation';
+import { cache } from 'react';
 
-import { authConfig } from './env';
-import { createSessionToken, readSessionToken, SESSION_COOKIE, type AdminSession } from './session';
+import { hasAdminRole } from './admin-role';
+import { clerkConfig } from './env';
 
 /**
- * Admin authentication for Server Components and Server Functions.
+ * Admin authentication for Server Components, Route Handlers and Server
+ * Functions, on top of Clerk.
  *
- * The proxy (src/proxy.ts) already turns unauthenticated page requests away,
- * but Next's own guidance is to never rely on it alone — a matcher change or a
- * moved Server Function silently drops its coverage. So every page and action
+ * Who is an admin: a Clerk user whose public metadata says `role: "admin"`.
+ * Sign-up is switched off in the Clerk dashboard (Restricted mode), so the
+ * only accounts that exist are the ones you invite; the role is a second,
+ * independent guard in case someone is invited for another reason.
+ *
+ * The proxy (src/proxy.ts) already turns signed-out requests away, but Next's
+ * own guidance is to never rely on it alone — a matcher change or a moved
+ * Server Function silently drops its coverage. So every page and action
  * calls `requireAdmin()` itself.
  */
 
-/** The signed-in admin's session, or null. One read per request. */
-export const currentAdmin = cache(async (): Promise<AdminSession | null> => {
-  const config = authConfig();
-  if (!config.ok) return null;
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  return readSessionToken(token, {
-    sessionSecret: config.value.ADMIN_SESSION_SECRET,
-    password: config.value.ADMIN_PASSWORD,
-  });
+export interface AdminSession {
+  userId: string;
+  /** The admin's primary email: named in the audit log and the server log. */
+  identity: string;
+}
+
+export type AdminState =
+  { status: 'admin'; session: AdminSession } | { status: 'signed-out' } | { status: 'not-admin' };
+
+/** The current visitor's standing. One Clerk lookup per request. */
+export const adminState = cache(async (): Promise<AdminState> => {
+  if (!clerkConfig().ok) return { status: 'signed-out' };
+  const { userId } = await auth();
+  if (!userId) return { status: 'signed-out' };
+  const user = await currentUser();
+  if (!user || !hasAdminRole(user.publicMetadata)) return { status: 'not-admin' };
+  const email =
+    user.primaryEmailAddress?.emailAddress ?? user.emailAddresses[0]?.emailAddress ?? user.id;
+  return { status: 'admin', session: { userId: user.id, identity: email } };
 });
 
-export const isAdmin = cache(async (): Promise<boolean> => (await currentAdmin()) !== null);
+/** The signed-in admin's session, or null. */
+export async function currentAdmin(): Promise<AdminSession | null> {
+  const state = await adminState();
+  return state.status === 'admin' ? state.session : null;
+}
 
-/**
- * Who to name in a change log (#28 item 10): the Google email when the admin
- * signed in with Google, null for the shared password (the form then asks).
- */
+/** Who to name in a change log: the admin's email. */
 export async function adminIdentity(): Promise<string | null> {
   return (await currentAdmin())?.identity ?? null;
 }
 
-export async function requireAdmin(): Promise<void> {
-  if (!(await isAdmin())) redirect('/login');
-}
-
-/** Starts a session; `identity` is the Google email, omitted for the shared password. */
-export async function startSession(identity?: string): Promise<void> {
-  const config = authConfig();
-  if (!config.ok) throw new Error('Admin auth is not configured');
-  const ttlMs = config.value.ADMIN_SESSION_HOURS * 3_600_000;
-  const token = await createSessionToken(
-    { sessionSecret: config.value.ADMIN_SESSION_SECRET, password: config.value.ADMIN_PASSWORD },
-    ttlMs,
-    Date.now(),
-    identity ?? null,
-  );
-  (await cookies()).set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    // `next dev` serves plain http on localhost; everywhere else it is https.
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    path: '/',
-    maxAge: Math.floor(ttlMs / 1000),
-  });
-}
-
-export async function endSession(): Promise<void> {
-  (await cookies()).delete(SESSION_COOKIE);
+/** Sends anyone who is not a signed-in admin away; returns the admin otherwise. */
+export async function requireAdmin(): Promise<AdminSession> {
+  const state = await adminState();
+  if (state.status === 'admin') return state.session;
+  redirect(state.status === 'not-admin' ? '/not-authorized' : '/sign-in');
 }

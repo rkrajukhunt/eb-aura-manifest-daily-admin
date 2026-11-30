@@ -1,39 +1,69 @@
-import { NextResponse, type NextRequest } from 'next/server';
+import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
+import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server';
 
-import { authConfig } from './lib/env';
-import { safeNextPath, SESSION_COOKIE, verifySessionToken } from './lib/session';
+import { hasAdminRole } from './lib/admin-role';
+import { clerkConfig } from './lib/env';
 
 /**
- * First line of the admin gate: any request without a valid session cookie is
- * sent to /login before a page renders. Pages and Server Functions check again
- * themselves (lib/auth.ts) — this is the fast path, not the only one.
+ * First line of the admin gate, on Clerk: a signed-out request is sent to
+ * /sign-in before a page renders, and a signed-in user without the admin role
+ * is sent to /not-authorized. Pages, Route Handlers and Server Functions
+ * check again themselves (lib/auth.ts) — this is the fast path, not the only
+ * one.
+ *
+ * Also sets the Content-Security-Policy: our own strict policy, merged by
+ * Clerk with the few Clerk origins its sign-in needs.
  */
-export async function proxy(request: NextRequest) {
-  const { pathname, search } = request.nextUrl;
-  // The sign-in pages themselves, and Google's two-step sign-in (#28 item 10).
-  if (
-    pathname === '/login' ||
-    pathname === '/auth/google' ||
-    pathname === '/auth/google/callback'
-  ) {
-    return NextResponse.next();
-  }
 
-  const config = authConfig();
-  const signedIn =
-    config.ok &&
-    (await verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value, {
-      sessionSecret: config.value.ADMIN_SESSION_SECRET,
-      password: config.value.ADMIN_PASSWORD,
-    }));
-  if (signedIn) return NextResponse.next();
+const dev = process.env.NODE_ENV !== 'production';
 
-  const login = request.nextUrl.clone();
-  login.pathname = '/login';
-  login.search = '';
-  const next = safeNextPath(`${pathname}${search}`);
-  if (next !== '/') login.searchParams.set('next', next);
-  return NextResponse.redirect(login);
+const CSP_DIRECTIVES = {
+  'default-src': ["'self'"],
+  'script-src': ["'self'", "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])],
+  'style-src': ["'self'", "'unsafe-inline'"],
+  'img-src': ["'self'", 'data:'],
+  'font-src': ["'self'"],
+  'connect-src': ["'self'", ...(dev ? ['ws:', 'wss:'] : [])],
+  'frame-ancestors': ["'none'"],
+  'base-uri': ["'self'"],
+  'form-action': ["'self'"],
+  'object-src': ["'none'"],
+};
+
+/** The policy without Clerk, for the "not configured" page. */
+const FALLBACK_CSP = Object.entries(CSP_DIRECTIVES)
+  .map(([name, values]) => `${name} ${values.join(' ')}`)
+  .join('; ');
+
+const isPublic = createRouteMatcher(['/sign-in(.*)', '/not-authorized']);
+
+const withClerk = clerkMiddleware(
+  async (auth, request) => {
+    if (isPublic(request)) return;
+    const { userId, sessionClaims, redirectToSignIn } = await auth();
+    if (!userId) return redirectToSignIn({ returnBackUrl: request.url });
+    // Fast path only when the session token carries the metadata (Clerk
+    // dashboard → Sessions → customize token: {"metadata": "{{user.public_metadata}}"}).
+    // Without it, requireAdmin() makes the decision on the server.
+    const metadata = (sessionClaims as { metadata?: unknown } | null)?.metadata;
+    if (metadata !== undefined && !hasAdminRole(metadata)) {
+      return NextResponse.redirect(new URL('/not-authorized', request.url));
+    }
+  },
+  { signInUrl: '/sign-in', contentSecurityPolicy: { directives: CSP_DIRECTIVES } },
+);
+
+export async function proxy(request: NextRequest, event: NextFetchEvent) {
+  if (clerkConfig().ok) return withClerk(request, event);
+
+  // Clerk keys missing: nothing is reachable except the sign-in page, which
+  // names the missing variables.
+  const response =
+    request.nextUrl.pathname === '/sign-in'
+      ? NextResponse.next()
+      : NextResponse.redirect(new URL('/sign-in', request.url));
+  response.headers.set('Content-Security-Policy', FALLBACK_CSP);
+  return response;
 }
 
 export const config = {

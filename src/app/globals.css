@@ -46,7 +46,7 @@
   --font:
     ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
-  --sidebar-width: 236px;
+  --legacy-sidebar-width: 236px;
 
   color-scheme: light;
 }
@@ -113,7 +113,7 @@ code,
   font-size: 0.86em;
 }
 
-code {
+:where(.legacy-root) code {
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--bone-deep);
@@ -142,7 +142,7 @@ code {
 .small {
   font-size: 12px;
 }
-.block {
+:where(.legacy-root) .block {
   display: block;
 }
 .nowrap {
@@ -161,7 +161,7 @@ code {
 
 .shell {
   display: grid;
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: var(--legacy-sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -405,7 +405,7 @@ code {
   padding: 8px 0 0;
 }
 
-.grid {
+:where(.legacy-root) .grid {
   display: grid;
   gap: 20px;
 }
@@ -997,12 +997,12 @@ a.user-cell:hover .user-name {
   overflow-x: auto;
 }
 
-.table {
+:where(.legacy-root) .table {
   width: 100%;
   border-collapse: collapse;
 }
 
-.table th {
+:where(.legacy-root) .table th {
   padding: 8px 14px;
   color: var(--ink-muted);
   font-size: 11.5px;
@@ -1014,27 +1014,27 @@ a.user-cell:hover .user-name {
   border-bottom: 1px solid var(--line);
 }
 
-.table td {
+:where(.legacy-root) .table td {
   padding: 10px 14px;
   border-top: 1px solid var(--line);
   vertical-align: middle;
 }
 
-.table tbody tr:first-child td {
+:where(.legacy-root) .table tbody tr:first-child td {
   border-top: 0;
 }
 
-.table tbody tr:hover td {
+:where(.legacy-root) .table tbody tr:hover td {
   background: color-mix(in srgb, var(--bone) 55%, var(--card));
 }
 
-.table th:first-child,
-.table td:first-child {
+:where(.legacy-root) .table th:first-child,
+:where(.legacy-root) .table td:first-child {
   padding-left: 18px;
 }
 
-.table th:last-child,
-.table td:last-child {
+:where(.legacy-root) .table th:last-child,
+:where(.legacy-root) .table td:last-child {
   padding-right: 18px;
 }
 
@@ -1043,7 +1043,7 @@ a.user-cell:hover .user-name {
   padding-bottom: 7px;
 }
 
-.table td .badge + .badge {
+:where(.legacy-root) .table td .badge + .badge {
   margin-left: 4px;
 }
 

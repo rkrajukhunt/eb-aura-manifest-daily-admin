@@ -46,18 +46,17 @@ pnpm start                   # port 3100
 
 ### Environment
 
-| Variable               | Required |                                                                                                                                                                                                                                                   |
-| ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`         | yes      | <ul><li>The Postgres connection string: the same one the backend uses for migrations (Supabase → Connect → Session pooler, port 5432).</li><li>For extra safety, use a dedicated read-only role (see "Read-only role" below).</li></ul>           |
-| `ADMIN_PASSWORD`       | yes      | <ul><li>The shared admin password, at least 12 characters.</li><li>Changing it signs every session out.</li></ul>                                                                                                                                 |
-| `ADMIN_SESSION_SECRET` | yes      | <ul><li>A random string of at least 32 characters. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.</li><li>Rotating it signs everyone out.</li></ul>                                          |
-| `ADMIN_TIMEZONE`       | no       | The IANA zone for day and hour buckets and timestamps, for example `Asia/Kolkata`. Default `UTC`.                                                                                                                                                 |
-| `ADMIN_SESSION_HOURS`  | no       | How long a sign-in lasts, 1–168 hours. Default 12.                                                                                                                                                                                                |
-| `DATABASE_SSL_CA`      | no       | Path to the Supabase CA certificate. With it, the server certificate is verified. Without it, TLS is still encrypted but unverified, which is the backend's behaviour too.                                                                        |
-| `WEB_DATABASE_URL`     | no       | <ul><li>The **website's** Supabase project (eb-aura-manifest-daily-web), where its `/support` form saves `support_messages`. Powers **Support → Website**.</li><li>Same format as `DATABASE_URL`. Read-only; see "Website inbox" below.</li></ul> |
-| `WEB_DATABASE_SSL_CA`  | no       | CA certificate for the website project. Defaults to `DATABASE_SSL_CA`.                                                                                                                                                                            |
-| `ADMIN_API_URL`        | no       | The backend's URL (`https://…`; `http://localhost` only locally). Powers **Test users**. Set together with `ADMIN_API_SECRET`.                                                                                                                    |
-| `ADMIN_API_SECRET`     | no       | At least 32 random characters, the **same value** as the backend's `ADMIN_API_SECRET`. Sent only from this server, never to a browser.                                                                                                            |
+| Variable                            | Required |                                                                                                                                                                                                                                                   |
+| ----------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                      | yes      | <ul><li>The Postgres connection string: the same one the backend uses for migrations (Supabase → Connect → Session pooler, port 5432).</li><li>For extra safety, use a dedicated read-only role (see "Read-only role" below).</li></ul>           |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | yes      | The Clerk publishable key (Clerk dashboard → API keys). Public: it is sent to the browser.                                                                                                                                                        |
+| `CLERK_SECRET_KEY`                  | yes      | The Clerk secret key. Server only.                                                                                                                                                                                                                |
+| `ADMIN_TIMEZONE`                    | no       | The IANA zone for day and hour buckets and timestamps, for example `Asia/Kolkata`. Default `UTC`.                                                                                                                                                 |
+| `DATABASE_SSL_CA`                   | no       | Path to the Supabase CA certificate. With it, the server certificate is verified. Without it, TLS is still encrypted but unverified, which is the backend's behaviour too.                                                                        |
+| `WEB_DATABASE_URL`                  | no       | <ul><li>The **website's** Supabase project (eb-aura-manifest-daily-web), where its `/support` form saves `support_messages`. Powers **Support → Website**.</li><li>Same format as `DATABASE_URL`. Read-only; see "Website inbox" below.</li></ul> |
+| `WEB_DATABASE_SSL_CA`               | no       | CA certificate for the website project. Defaults to `DATABASE_SSL_CA`.                                                                                                                                                                            |
+| `ADMIN_API_URL`                     | no       | The backend's URL (`https://…`; `http://localhost` only locally). Powers **Test users**. Set together with `ADMIN_API_SECRET`.                                                                                                                    |
+| `ADMIN_API_SECRET`                  | no       | At least 32 random characters, the **same value** as the backend's `ADMIN_API_SECRET`. Sent only from this server, never to a browser.                                                                                                            |
 
 The app builds without any of these set. Missing or invalid variables are reported on the page by name only.
 
@@ -106,17 +105,15 @@ The dashboard shows **what kind of thing** someone did, never what they wrote:
 ## Security
 
 - **Read-only by construction.** Every page runs its queries inside one `BEGIN … READ ONLY` transaction (repeatable read, so all numbers on a page come from one snapshot), with a 20-second statement timeout. Postgres itself rejects any write, whatever role the connection string carries.
-- **One write: app versions.** `updateAppConfig` in `src/lib/db.ts` is the only code that opens a writable transaction. It runs one fixed `UPDATE` of `app_config`'s four editable columns (`min_version`, `latest_version`, `store_url`, `message`) for one platform. It is called only from the `saveAppConfig` Server Function, which checks the session first and validates the values (`src/lib/app-config.ts`). The table's own constraints check them again. A save only applies if the row hasn't changed since the page loaded, so two people editing at once can't silently overwrite each other. Each save is logged on the server as `[admin/app-config] …` (the shared password has no per-person identity).
+- **One write: app versions.** `updateAppConfig` in `src/lib/db.ts` is the only code that opens a writable transaction. It runs one fixed `UPDATE` of `app_config`'s four editable columns (`min_version`, `latest_version`, `store_url`, `message`) for one platform. It is called only from the `saveAppConfig` Server Function, which checks the session first and validates the values (`src/lib/app-config.ts`). The table's own constraints check them again. A save only applies if the row hasn't changed since the page loaded, so two people editing at once can't silently overwrite each other. Each save is logged on the server as `[admin/app-config] …` with the admin's email.
 - **Test users go through the backend.** The Test users page calls `/v1/admin/*` on the backend with `ADMIN_API_SECRET`, from Server Functions that check the session first. The backend holds the service role, re-checks every safety rule and deletes through its one deletion path; see "Test users" below.
 - **Devices:** device facts only (platform, model, OS, app version and build, locale, time zone, push permission), from `app_installs` and `user_devices` (#29). No advertising id, serial number or location is stored.
 - **All values are bind parameters.** The only things interpolated into SQL are fixed fragments from `activity.ts`, `devices.ts`, `plan.ts` and `queries.ts`. Search escapes `LIKE` wildcards.
-- **Sign-in:**
-  - The session is an HMAC-SHA256 signed, `HttpOnly`, `SameSite=Strict` cookie, `Secure` in production.
-  - It is checked in `src/proxy.ts`, and again in every page and Server Function.
-  - Password comparison is constant-time.
-  - Failed sign-ins are rate-limited: 10 per IP and 200 overall per 15 minutes, with a delay on each failure.
-  - Post-login redirects only go to same-site paths.
-- **Headers:** CSP restricted to this origin, `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, no `X-Powered-By`.
+- **Sign-in:** [Clerk](https://clerk.com), admins only (see "Sign-in (Clerk)" below).
+  - Signed-out requests are sent to `/sign-in` by `clerkMiddleware` in `src/proxy.ts`, and every page and Server Function checks again with `requireAdmin()` (`src/lib/auth.ts`).
+  - An admin is a Clerk user whose public metadata is `{"role": "admin"}`. A signed-in user without it sees `/not-authorized`.
+  - Sign-up is off: the Clerk instance runs in Restricted mode and the app has no sign-up page.
+- **Headers:** CSP restricted to this origin plus the Clerk origins sign-in needs (set in `src/proxy.ts`), `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, no `X-Powered-By`.
 - **Connection pool:** small (4 connections), so the dashboard never starves the backend of pooler slots.
 
 ### Read-only role (recommended for production)
@@ -179,32 +176,17 @@ alter role aura_admin_ro set default_transaction_read_only = on;
 
 The project's own `postgres` user also works (it bypasses row-level security), but the role above can only read that one table.
 
-## Google sign-in
+## Sign-in (Clerk)
 
-Optional (#28 item 10). Each admin signs in with their own Google account
-instead of the shared password, so the sidebar, the Test users audit log and
-the server log name a real person. Two-step verification is whatever their
-Google account enforces.
+Admins sign in with [Clerk](https://clerk.com). Only people you invite can get in.
 
-1. Google Cloud Console → APIs & Services → Credentials → **Create OAuth client
-   ID** → _Web application_.
-2. **Authorized redirect URI:** `<ADMIN_PUBLIC_URL>/auth/google/callback`, for
-   example `https://admin.example.com/auth/google/callback` (and
-   `http://localhost:3100/auth/google/callback` for local dev).
-3. Set `ADMIN_GOOGLE_CLIENT_ID`, `ADMIN_GOOGLE_CLIENT_SECRET`,
-   `ADMIN_ALLOWED_EMAILS` (e.g. `@emperorbrains.com`) and `ADMIN_PUBLIC_URL`,
-   then restart.
+1. Create a Clerk application (one for development, one for production) and copy its keys into `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` (locally in `.env.local`, in production in the host's environment variables).
+2. **Turn sign-up off:** Configure → Restrictions → Sign-up mode → **Restricted**. Accounts then exist only when you invite them (Users → Invite).
+3. **Mark admins:** for each admin, Users → the user → Metadata → Public: `{"role": "admin"}`. Anyone without it is turned away at `/not-authorized`, even if they have an account.
+4. Optional, faster checks in the proxy: Sessions → Customize session token → `{"metadata": "{{user.public_metadata}}"}`. Without it, the role is checked on the server for every page (one Clerk API call per request).
+5. Optional: under User & authentication, allow only Google and require MFA.
 
-Once Google is set up, the shared-password form is **off** unless you set
-`ADMIN_PASSWORD_LOGIN=on`. Keep `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET`
-set either way: they sign the session cookie, so rotating either still signs
-everyone out.
-
-How it works: OAuth authorization code with PKCE and a state check; the code is
-exchanged server-to-server for an ID token whose issuer, audience, expiry and
-verified email are checked; the email must be on the allow list. The session
-cookie then carries that email inside its signature. An address that isn't
-allowed is turned away and logged by email (never put in the URL).
+The admin's email from Clerk is what the Test users audit log and the app-versions server log record.
 
 ## Test users
 
@@ -243,7 +225,7 @@ create policy admin_actions_admin_select on public.admin_actions for select to a
 
 The app is an ordinary Next.js server: `pnpm build`, then `pnpm start`. Deploy it on its own; nothing in the backend's deploy builds or ships it.
 
-- **Where:** a host behind its own access control is ideal, for example Vercel with deployment protection, or a private network. The admin password is the only lock otherwise.
+- **Where:** a host behind its own access control is ideal, for example Vercel with deployment protection, or a private network. Clerk sign-in is the only lock otherwise. Add the two Clerk keys to the host's environment variables before deploying.
 - **Order of deploys:** when a page reads a new table or column, deploy the backend (which runs its migrations) before this app. Until then the page shows its empty state.
 
 ## Development
@@ -256,7 +238,7 @@ pnpm format        # prettier, config in config/prettier.config.js
 
 ```
 
-- **No extra dependencies:** no Tailwind and no chart library. Styling is one stylesheet (`src/app/globals.css`) in the app's own "Ember & Bone" palette.
+- **UI:** shadcn/ui on Tailwind v4 with the default theme (`src/app/theme.css`, components in `src/components/ui`). Data fetching uses TanStack Query, URL filters use nuqs. Pages not yet migrated live in `src/app/(dashboard)/(legacy)/` and still use the old stylesheet (`src/app/globals.css`) until the migration finishes.
 - **Config:** the TypeScript, ESLint and Prettier bases live in `config/` and belong to this repo alone.
 - **SQL references:** comments and empty states point at files in the backend repo (for example `supabase/migrations/…` or `apps/backend/src/…`). Those paths are in `eb-aura-manifest-daily`, not here.
 - **Tests:** the pure modules (`activity`, `app-config`, `devices`, `session`, `params`, `plan`, `format`, `rate-limit`, `env`) run under Node's built-in test runner. That is why they import each other with explicit `.ts` extensions.

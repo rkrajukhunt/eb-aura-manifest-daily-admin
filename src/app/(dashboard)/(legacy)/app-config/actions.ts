@@ -80,7 +80,7 @@ export async function saveAppConfig(
   console.warn(
     `[admin/app-config] ${next.platform}: min ${saved.minVersion} → ${next.minVersion}, ` +
       `latest ${saved.latestVersion} → ${next.latestVersion} ` +
-      `(by ${(await adminIdentity()) ?? 'shared password'})`,
+      `(by ${(await adminIdentity()) ?? 'unknown admin'})`,
   );
   invalidateQueryCache('app-config');
   revalidatePath('/app-config');

@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 
@@ -74,39 +73,6 @@ export function NavigationProgress({ routes }: { routes?: string[] }) {
   const navigating = navFrom !== null && navFrom === locationKey;
   if (!navigating || !showBar) return null;
   return <div className="nav-progress" role="progressbar" aria-label="Loading page" />;
-}
-
-/** Sidebar links, highlighted immediately on click and for the active section. */
-export function NavLinks({ links }: { links: { href: string; label: string; icon: string }[] }) {
-  const pathname = usePathname();
-  const [pending, setPending] = useState<{ href: string; from: string } | null>(null);
-
-  return (
-    <ul className="nav-links">
-      {links.map((link) => {
-        const active = link.href === '/' ? pathname === '/' : pathname.startsWith(link.href);
-        const isPending = pending?.href === link.href && pending.from === pathname && !active;
-        return (
-          <li key={link.href}>
-            <Link
-              href={link.href}
-              prefetch
-              onClick={() => {
-                if (!active) setPending({ href: link.href, from: pathname });
-              }}
-              className={`nav-link${active ? ' nav-link-active' : ''}${isPending ? ' nav-link-pending' : ''}`}
-              aria-current={active ? 'page' : undefined}
-            >
-              <span className="nav-icon" aria-hidden>
-                {link.icon}
-              </span>
-              {link.label}
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
-  );
 }
 
 /**
