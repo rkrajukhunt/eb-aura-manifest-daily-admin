@@ -16,6 +16,7 @@ const LINKS = [
   { href: '/activity', label: 'Activity', icon: '↯' },
   { href: '/jobs', label: 'Jobs', icon: '⚙' },
   { href: '/ai-usage', label: 'AI usage', icon: '✦' },
+  { href: '/notifications', label: 'Notifications', icon: '◔' },
   { href: '/support', label: 'Support', icon: '✉' },
   { href: '/ads', label: 'Ads', icon: '▲' },
   { href: '/app-config', label: 'App versions', icon: '⇪' },

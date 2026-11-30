@@ -22,6 +22,7 @@ import {
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
+import { NOTIF_RANGE_DAYS, type NotificationParams } from './notifications';
 import {
   SEGMENT_ORDER_SQL,
   SEGMENT_SQL,
@@ -2537,6 +2538,163 @@ export async function getJobs(params: JobParams): Promise<JobsResult> {
           ...row,
           created_at: toIso(row.created_at),
           finished_at: toIso(row.finished_at),
+        })),
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Notifications (#28, item 5)
+// ---------------------------------------------------------------------------
+
+export interface NotificationTotals {
+  sent: number;
+  opened: number;
+  users: number;
+}
+
+export interface NotificationKindRow {
+  kind: string;
+  sent: number;
+  opened: number;
+  users: number;
+  last_sent_at: string;
+}
+
+export interface NotificationDay {
+  day: string;
+  sent: number;
+  opened: number;
+}
+
+export interface PushHealth {
+  /** Signed-in (not anonymous) accounts. */
+  accounts: number;
+  /** Accounts with at least one active push token. */
+  reachable: number;
+  /** Accounts with more than one active token (several devices, or a stale one, #56). */
+  multi_device: number;
+  active_tokens: number;
+  /** Tokens switched off after Expo said the app is gone from that device. */
+  retired_tokens: number;
+  /** Accounts that turned the daily arrival notification off. */
+  arrival_off: number;
+}
+
+export interface NotificationSendRow {
+  id: string;
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  kind: string;
+  sent_at: string;
+  opened_at: string | null;
+}
+
+export interface NotificationsResult {
+  timeZone: string;
+  generatedAt: string;
+  pageSize: number;
+  totals: NotificationTotals;
+  byKind: NotificationKindRow[];
+  daily: NotificationDay[];
+  health: PushHealth;
+  rows: NotificationSendRow[];
+  total: number;
+}
+
+export async function getNotifications(params: NotificationParams): Promise<NotificationsResult> {
+  return cachedQuery(`notifications:${JSON.stringify(params)}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const since = hoursAgo(NOTIF_RANGE_DAYS[params.range] * 24);
+      const kind = params.kind === 'all' ? null : params.kind;
+
+      const [totals] = await query<NotificationTotals>(
+        `select count(*)::int as sent, count(n.opened_at)::int as opened,
+                count(distinct n.user_id)::int as users
+           from public.notification_sends n
+          where n.sent_at >= $1::timestamptz`,
+        [since],
+      );
+
+      const byKind = await query<NotificationKindRow>(
+        `select n.kind, count(*)::int as sent, count(n.opened_at)::int as opened,
+                count(distinct n.user_id)::int as users, max(n.sent_at) as last_sent_at
+           from public.notification_sends n
+          where n.sent_at >= $1::timestamptz
+          group by n.kind
+          order by count(*) desc, n.kind`,
+        [since],
+      );
+
+      // Always 30 UTC days, so the chart reads the same whatever the range.
+      const daily = await query<NotificationDay>(
+        `select to_char((n.sent_at at time zone 'UTC')::date, 'YYYY-MM-DD') as day,
+                count(*)::int as sent, count(n.opened_at)::int as opened
+           from public.notification_sends n
+          where n.sent_at >= (now() at time zone 'UTC')::date - 29
+          group by 1
+          order by 1`,
+      );
+
+      const [health] = await query<PushHealth>(
+        `with tokens as (
+           select t.user_id, count(*) filter (where t.active)::int as active
+             from public.notification_tokens t
+            group by t.user_id
+         )
+         select (select count(*)::int from auth.users u where not coalesce(u.is_anonymous, false)) as accounts,
+                (select count(*)::int from tokens where active > 0) as reachable,
+                (select count(*)::int from tokens where active > 1) as multi_device,
+                (select count(*)::int from public.notification_tokens where active) as active_tokens,
+                (select count(*)::int from public.notification_tokens where not active) as retired_tokens,
+                (select count(*)::int from public.notification_prefs where not arrival_enabled) as arrival_off`,
+      );
+
+      const offset = pageOffset(params.page);
+      const rows = await query<NotificationSendRow & { total: number }>(
+        `select n.id, n.user_id, u.email::text as email, p.name, n.kind, n.sent_at, n.opened_at,
+                count(*) over ()::int as total
+           from public.notification_sends n
+           left join auth.users u on u.id = n.user_id
+           left join public.profiles p on p.user_id = n.user_id
+          where n.sent_at >= $1::timestamptz and ($2::text is null or n.kind = $2::text)
+          order by n.sent_at desc, n.id desc
+          limit $3 offset $4`,
+        [since, kind, PAGE_SIZE, offset],
+      );
+
+      let total = rows[0]?.total ?? 0;
+      if (rows.length === 0 && offset > 0) {
+        const [count] = await query<{ total: number }>(
+          `select count(*)::int as total from public.notification_sends n
+            where n.sent_at >= $1::timestamptz and ($2::text is null or n.kind = $2::text)`,
+          [since, kind],
+        );
+        total = count?.total ?? 0;
+      }
+
+      return {
+        timeZone,
+        generatedAt: new Date().toISOString(),
+        pageSize: PAGE_SIZE,
+        totals: totals ?? { sent: 0, opened: 0, users: 0 },
+        byKind: byKind.map((r) => ({ ...r, last_sent_at: toIso(r.last_sent_at) })),
+        daily,
+        health: health ?? {
+          accounts: 0,
+          reachable: 0,
+          multi_device: 0,
+          active_tokens: 0,
+          retired_tokens: 0,
+          arrival_off: 0,
+        },
+        total,
+        rows: rows.map(({ total: _total, ...row }) => ({
+          ...row,
+          sent_at: toIso(row.sent_at),
+          opened_at: toIso(row.opened_at),
         })),
       };
     }),
