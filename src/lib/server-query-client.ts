@@ -13,16 +13,32 @@ import { makeQueryClient } from './query-client';
 export const getServerQueryClient = cache(makeQueryClient);
 
 /**
- * Runs one page's query on the server (calling the loader directly, not the
- * Route Handler) and returns the state for <HydrationBoundary>. It waits for
- * the data, so a page change swaps straight to the finished page with no
- * loading skeleton; the server's warm query cache makes that wait ~20-40 ms.
+ * How long a page waits for its data before it streams a skeleton instead.
+ * Cached reads land well inside this, so a revisit swaps straight to the
+ * finished page; a first read from the database never holds the page change.
+ */
+export const PREFETCH_WAIT_MS = 60;
+
+/**
+ * Starts one page's query on the server (calling the loader directly, not the
+ * Route Handler) and returns the state for <HydrationBoundary>. If the data
+ * isn't there within PREFETCH_WAIT_MS, the page renders now with the query
+ * still pending: its promise streams to the browser, which shows the view's
+ * skeleton until the data arrives. No second request is made for it.
  */
 export async function prefetched<T>(
   options: { queryKey: QueryKey },
   queryFn: () => Promise<T>,
 ): Promise<DehydratedState> {
   const queryClient = getServerQueryClient();
-  await queryClient.prefetchQuery({ queryKey: options.queryKey, queryFn });
+  const done = queryClient.prefetchQuery({ queryKey: options.queryKey, queryFn });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    done,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, PREFETCH_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
   return dehydrate(queryClient);
 }
