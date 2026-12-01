@@ -3277,14 +3277,20 @@ export async function getAppSwitches(options?: {
           generation_paused: boolean;
           generation_paused_message: string | null;
           tts_provider: SwitchTtsProvider | null;
+          own_voice_enabled: boolean;
+          own_voice_available: boolean;
           updated_by: string | null;
           updated_at: string;
           revision: string;
         }>(
+          // own_voice_enabled through to_jsonb: a database before the backend's
+          // 20261201010000 migration has no such column, and the page must still load.
           `select maintenance_enabled, maintenance_message, ambient_music_enabled,
-                  generation_paused, generation_paused_message, tts_provider, updated_by,
-                  updated_at, updated_at::text as revision
-             from public.app_switches where id = 1`,
+                  generation_paused, generation_paused_message, tts_provider,
+                  coalesce((to_jsonb(s) ->> 'own_voice_enabled')::boolean, true) as own_voice_enabled,
+                  to_jsonb(s) ? 'own_voice_enabled' as own_voice_available,
+                  updated_by, updated_at, updated_at::text as revision
+             from public.app_switches s where id = 1`,
         );
         if (!row) return null;
         const log = (await tableExists(query, 'public.app_switch_log'))
@@ -3307,6 +3313,8 @@ export async function getAppSwitches(options?: {
             generationPaused: row.generation_paused,
             generationPausedMessage: row.generation_paused_message,
             ttsProvider: row.tts_provider,
+            ownVoiceEnabled: row.own_voice_enabled,
+            ownVoiceAvailable: row.own_voice_available,
             updatedBy: row.updated_by,
             updatedAt: toIso(row.updated_at),
             revision: row.revision,

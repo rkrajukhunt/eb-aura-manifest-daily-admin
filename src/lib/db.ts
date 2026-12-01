@@ -312,11 +312,18 @@ export async function updateAppSwitches(input: AppSwitchesUpdate): Promise<'save
   try {
     await client.query('begin transaction read write');
     await client.query(`set local statement_timeout = '10s'`);
+    // Own voice only once the backend's migration has added the column, so a
+    // save keeps working on a database that doesn't have it yet.
+    const { rowCount: hasOwnVoice } = await client.query(
+      `select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'app_switches'
+          and column_name = 'own_voice_enabled'`,
+    );
     const result = await client.query(
       `update public.app_switches
           set maintenance_enabled = $1, maintenance_message = $2, ambient_music_enabled = $3,
               generation_paused = $4, generation_paused_message = $5, tts_provider = $6,
-              updated_by = $7
+              updated_by = $7${hasOwnVoice ? ', own_voice_enabled = $9' : ''}
         where id = 1 and updated_at = $8::timestamptz`,
       [
         input.maintenanceEnabled,
@@ -327,6 +334,7 @@ export async function updateAppSwitches(input: AppSwitchesUpdate): Promise<'save
         input.ttsProvider,
         input.updatedBy,
         input.revision,
+        ...(hasOwnVoice ? [input.ownVoiceEnabled] : []),
       ],
     );
     await client.query('commit');
