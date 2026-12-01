@@ -9,6 +9,7 @@ import type {
   PurgeMode,
   PurgeOptions,
 } from './test-users';
+import type { AdminVoice } from './voices';
 
 /**
  * The dashboard's client for the backend's admin API (#62).
@@ -57,7 +58,7 @@ export function adminApiHost(): string | null {
   }
 }
 
-async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
   const config = adminApiConfig();
   if (!config.ok || !config.value.ADMIN_API_URL || !config.value.ADMIN_API_SECRET) {
     throw new AdminApiError('The admin API is not configured.', 0, 'not_configured');
@@ -91,7 +92,8 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
         ? 'The backend refused the admin credentials. Check ADMIN_API_SECRET matches on both sides.'
         : res.status === 429
           ? 'Too many requests. Wait a minute and try again.'
-          : res.status === 400 && payload?.error?.message
+          : (res.status === 400 || res.status === 403 || res.status === 404) &&
+              payload?.error?.message
             ? payload.error.message
             : 'The backend could not do this. Check the backend log.';
     console.error(
@@ -137,4 +139,28 @@ export function markInternal(input: {
   actor: string;
 }): Promise<{ actionId: string; outcome: 'marked' | 'already_internal' }> {
   return call('POST', 'internal-accounts', input);
+}
+
+/** The voice catalog, every voice, on or off (Voices page). */
+export function listVoices(): Promise<{ voices: AdminVoice[] }> {
+  return call('GET', 'voices');
+}
+
+/** The backend speaks the voice on ElevenLabs before saving it, so this can take a few seconds. */
+export function createVoice(input: Record<string, unknown>): Promise<AdminVoice> {
+  return call('POST', 'voices', input);
+}
+
+export function updateVoice(key: string, patch: Record<string, unknown>): Promise<AdminVoice> {
+  return call('PATCH', `voices/${encodeURIComponent(key)}`, patch);
+}
+
+export function regenerateVoicePreview(key: string, actor: string): Promise<AdminVoice> {
+  return call('POST', `voices/${encodeURIComponent(key)}/preview`, { actor });
+}
+
+/** The backend's base URL, for playing the public preview mp3s. Not secret. */
+export function adminApiBaseUrl(): string | null {
+  const config = adminApiConfig();
+  return config.ok && config.value.ADMIN_API_URL ? config.value.ADMIN_API_URL : null;
 }

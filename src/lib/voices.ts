@@ -1,0 +1,164 @@
+/**
+ * Voices page (2026-12-01): the voice catalog users pick from in the app.
+ * Pure parsing and labels, so it can be tested without the backend. The
+ * backend's /v1/admin/voices does the saving, and it re-checks every rule
+ * (and speaks a new voice on ElevenLabs before accepting it).
+ */
+
+export const GENDERS = ['female', 'male', 'neutral'] as const;
+export type VoiceGender = (typeof GENDERS)[number];
+
+export const GENDER_LABELS: Record<VoiceGender, string> = {
+  female: 'Female',
+  male: 'Male',
+  neutral: 'Neutral',
+};
+
+export interface VoiceSettings {
+  stability: number;
+  similarityBoost: number;
+  style: number;
+  speed: number;
+  useSpeakerBoost: boolean;
+}
+
+/** One voice as GET /v1/admin/voices returns it. */
+export interface AdminVoice {
+  key: string;
+  name: string;
+  tagline: string;
+  gender: VoiceGender;
+  accent: string;
+  premium: boolean;
+  active: boolean;
+  isDefault: boolean;
+  sortOrder: number;
+  providerVoiceId: string;
+  voiceSettings: VoiceSettings;
+  /** Backend path of the preview mp3 (public), or null when there is none. */
+  previewPath: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+export interface VoiceInput {
+  name: string;
+  tagline: string;
+  gender: VoiceGender;
+  accent: string;
+  premium: boolean;
+  providerVoiceId: string;
+  active: boolean;
+  sortOrder: number;
+  speed: number;
+}
+
+export interface NewVoiceInput extends VoiceInput {
+  key: string;
+}
+
+export type VoiceField = keyof NewVoiceInput;
+
+export type ParsedVoice<T> =
+  { ok: true; value: T } | { ok: false; errors: Partial<Record<VoiceField, string>> };
+
+export const KEY_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
+export const PROVIDER_ID_PATTERN = /^[A-Za-z0-9]{8,64}$/;
+
+/** "Sakshi – Warm Storyteller" → "sakshi-warm-storyteller", for the key field. */
+export function suggestKey(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .replace(/^[^a-z]+/, '')
+    .slice(0, 32)
+    .replace(/-+$/, '');
+}
+
+/** Minimal shape of the form values this needs. */
+export type VoiceFormValues = Record<string, string | boolean | number | undefined>;
+
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+const bool = (v: unknown) => v === true || v === 'on' || v === 'true';
+
+export function parseVoiceForm(values: VoiceFormValues, mode: 'create'): ParsedVoice<NewVoiceInput>;
+export function parseVoiceForm(values: VoiceFormValues, mode: 'edit'): ParsedVoice<VoiceInput>;
+export function parseVoiceForm(
+  values: VoiceFormValues,
+  mode: 'create' | 'edit',
+): ParsedVoice<NewVoiceInput | VoiceInput> {
+  const errors: Partial<Record<VoiceField, string>> = {};
+
+  const key = str(values.key);
+  if (mode === 'create') {
+    if (!KEY_PATTERN.test(key)) {
+      errors.key = 'Lowercase letters, digits and dashes, starting with a letter (2–32).';
+    } else if (key === 'own') {
+      errors.key = '“own” is reserved for the user’s own voice.';
+    }
+  }
+
+  const name = str(values.name);
+  if (!name) errors.name = 'Give the voice a name.';
+  else if (name.length > 40) errors.name = 'Keep it to 40 characters.';
+
+  const tagline = str(values.tagline);
+  if (tagline.length > 80) errors.tagline = 'Keep it to 80 characters.';
+
+  const accent = str(values.accent);
+  if (accent.length > 40) errors.accent = 'Keep it to 40 characters.';
+
+  const gender = str(values.gender);
+  if (!(GENDERS as readonly string[]).includes(gender)) errors.gender = 'Pick one.';
+
+  const providerVoiceId = str(values.providerVoiceId);
+  if (!PROVIDER_ID_PATTERN.test(providerVoiceId)) {
+    errors.providerVoiceId = 'Paste the Voice ID from ElevenLabs (letters and digits only).';
+  }
+
+  const sortOrder = Number(values.sortOrder ?? 100);
+  if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 10_000) {
+    errors.sortOrder = 'A whole number from 0 to 10000 (lower shows first).';
+  }
+
+  const speed = Number(values.speed ?? 0.9);
+  if (!Number.isFinite(speed) || speed < 0.7 || speed > 1.2) {
+    errors.speed = 'Between 0.7 and 1.2 (0.9 is Aura’s calm pace).';
+  }
+
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+  const value: VoiceInput = {
+    name,
+    tagline,
+    gender: gender as VoiceGender,
+    accent,
+    premium: bool(values.premium),
+    providerVoiceId,
+    active: bool(values.active),
+    sortOrder,
+    speed,
+  };
+  return { ok: true, value: mode === 'create' ? { ...value, key } : value };
+}
+
+/** Only what changed, for PATCH; settings travel as a partial object. */
+export function voicePatch(before: AdminVoice, after: VoiceInput): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  const fields = [
+    'name',
+    'tagline',
+    'gender',
+    'accent',
+    'premium',
+    'providerVoiceId',
+    'active',
+    'sortOrder',
+  ] as const;
+  for (const field of fields) {
+    if (before[field] !== after[field]) patch[field] = after[field];
+  }
+  if (before.voiceSettings.speed !== after.speed) patch.voiceSettings = { speed: after.speed };
+  return patch;
+}
