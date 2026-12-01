@@ -25,8 +25,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   const page = (
-    <html lang="en">
-      <body>
+    // Browser extensions (e.g. ColorZilla's cz-shortcut-listen) add attributes
+    // to <html>/<body> before React loads; don't report those as mismatches.
+    // This only affects these two tags' own attributes, not their children.
+    <html lang="en" suppressHydrationWarning>
+      <body suppressHydrationWarning>
         <Providers>{children}</Providers>
       </body>
     </html>
