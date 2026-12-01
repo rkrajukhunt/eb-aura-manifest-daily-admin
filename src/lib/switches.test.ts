@@ -23,6 +23,7 @@ describe('parseSwitchesForm (#28 item 9)', () => {
         generationPaused: false,
         generationPausedMessage: null,
         ttsProvider: null,
+        ownVoiceEnabled: false,
         updatedBy: 'Mehul',
         revision: '2026-11-30 10:00:00+00',
       },
@@ -63,6 +64,13 @@ describe('parseSwitchesForm (#28 item 9)', () => {
     }
   });
 
+  it('reads the own-voice switch like the other checkboxes', () => {
+    const on = parseSwitchesForm(form({ ...BASE, ownVoiceEnabled: 'true' }));
+    const off = parseSwitchesForm(form({ ...BASE, ownVoiceEnabled: 'false' }));
+    assert.equal(on.ok && on.value.ownVoiceEnabled, true);
+    assert.equal(off.ok && off.value.ownVoiceEnabled, false);
+  });
+
   it('needs the revision it was loaded with', () => {
     const parsed = parseSwitchesForm(form({ updatedBy: 'Mehul' }));
     assert.equal(parsed.ok, false);
@@ -93,6 +101,19 @@ describe('describeChange', () => {
       'Voice: OpenAI',
       'Pause message edited',
     ]);
+  });
+
+  it('logs the own-voice switch, and stays quiet for entries from before it existed', () => {
+    assert.deepEqual(describeChange({ own_voice_enabled: true }, { own_voice_enabled: false }), [
+      'Own voice off',
+    ]);
+    assert.deepEqual(describeChange({ own_voice_enabled: false }, { own_voice_enabled: true }), [
+      'Own voice on',
+    ]);
+    assert.deepEqual(
+      describeChange({ ambient_music_enabled: true }, { ambient_music_enabled: true }),
+      [],
+    );
   });
 
   it('says nothing for no change', () => {

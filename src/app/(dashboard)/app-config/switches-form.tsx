@@ -42,6 +42,7 @@ interface Values {
   generationPaused: boolean;
   generationPausedMessage: string;
   ttsProvider: string;
+  ownVoiceEnabled: boolean;
 }
 
 const tooLong = (value: string) =>
@@ -56,12 +57,14 @@ function SwitchRow({
   children,
   checked,
   onCheckedChange,
+  disabled = false,
 }: {
   id: string;
   title: string;
   children: ReactNode;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-start justify-between gap-4 rounded-lg border p-4">
@@ -77,6 +80,7 @@ function SwitchRow({
         id={id}
         checked={checked}
         onCheckedChange={onCheckedChange}
+        disabled={disabled}
         aria-describedby={`${id}-hint`}
       />
     </div>
@@ -101,6 +105,7 @@ export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
       generationPaused: row.generationPaused,
       generationPausedMessage: row.generationPausedMessage ?? '',
       ttsProvider: row.ttsProvider ?? 'default',
+      ownVoiceEnabled: row.ownVoiceEnabled,
     } satisfies Values,
     onSubmit: ({ value }) => {
       if (value.generationPaused && !row.generationPaused) {
@@ -214,6 +219,29 @@ export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
             : null
         }
       </form.Subscribe>
+
+      <form.Field name="ownVoiceEnabled">
+        {(field) => (
+          <SwitchRow
+            id="switch-own-voice"
+            title="Own voice"
+            checked={field.state.value}
+            onCheckedChange={field.handleChange}
+            disabled={!row.ownVoiceAvailable}
+          >
+            {row.ownVoiceAvailable ? (
+              <>
+                Off means no one can record or choose their own voice, and moments for people on
+                their own voice use the default voice. Deleting a voice still works. Turning it on
+                only works while the backend has OWN_VOICE_ENABLED on and the voice provider isn’t
+                OpenAI.
+              </>
+            ) : (
+              <>Available once the backend migration that adds this switch has run.</>
+            )}
+          </SwitchRow>
+        )}
+      </form.Field>
 
       <form.Field name="ttsProvider">
         {(field) => (

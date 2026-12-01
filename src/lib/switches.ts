@@ -23,6 +23,10 @@ export interface AppSwitchesRow {
   generationPaused: boolean;
   generationPausedMessage: string | null;
   ttsProvider: SwitchTtsProvider | null;
+  /** Own voice allowed (#28 item 9). Can only turn it off: OWN_VOICE_ENABLED must be on too. */
+  ownVoiceEnabled: boolean;
+  /** False before the backend's 20261201010000 migration: the switch can't be saved yet. */
+  ownVoiceAvailable: boolean;
   updatedBy: string | null;
   updatedAt: string;
   /** `updated_at::text`, for the optimistic save (like AppConfigRow.revision). */
@@ -36,6 +40,7 @@ export interface AppSwitchesUpdate {
   generationPaused: boolean;
   generationPausedMessage: string | null;
   ttsProvider: SwitchTtsProvider | null;
+  ownVoiceEnabled: boolean;
   updatedBy: string;
   revision: string;
 }
@@ -102,6 +107,7 @@ export function parseSwitchesForm(form: FormLike): ParsedSwitches {
       generationPaused: checked(form, 'generationPaused'),
       generationPausedMessage: generationPausedMessage || null,
       ttsProvider,
+      ownVoiceEnabled: checked(form, 'ownVoiceEnabled'),
       updatedBy,
       revision,
     },
@@ -120,6 +126,7 @@ export function describeChange(
   flip('maintenance_enabled', 'Maintenance banner on', 'Maintenance banner off');
   flip('ambient_music_enabled', 'Ambient music on', 'Ambient music off');
   flip('generation_paused', 'New generation paused', 'New generation resumed');
+  flip('own_voice_enabled', 'Own voice on', 'Own voice off');
   if (before.tts_provider !== after.tts_provider) {
     const name = (value: unknown) =>
       typeof value === 'string' && value in TTS_PROVIDER_LABELS
