@@ -5,6 +5,7 @@ import {
   Bell,
   CreditCard,
   Filter,
+  Frown,
   FlaskConical,
   LayoutDashboard,
   LifeBuoy,
@@ -33,6 +34,7 @@ export const NAV: { label: string; links: NavLink[] }[] = [
       { href: '/subscriptions', label: 'Subscriptions', icon: CreditCard },
       { href: '/activity', label: 'Activity', icon: Activity },
       { href: '/funnel', label: 'Funnel', icon: Filter },
+      { href: '/struggles', label: 'User struggles', icon: Frown },
     ],
   },
   {

@@ -14,6 +14,7 @@ export const REFRESH_GROUPS = {
   jobs: ['jobs'],
   funnel: ['funnel'],
   quality: ['quality'],
+  struggles: ['struggles'],
   costs: ['costs'],
   notifications: ['notifications'],
   'ai-usage': ['ai-usage', 'tts-usage'],

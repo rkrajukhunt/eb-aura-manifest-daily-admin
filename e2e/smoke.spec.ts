@@ -11,6 +11,7 @@ const APIS = [
   'jobs',
   'funnel',
   'quality',
+  'struggles',
   'costs',
   'notifications',
   'ai-usage',

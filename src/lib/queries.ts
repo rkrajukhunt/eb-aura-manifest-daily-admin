@@ -25,6 +25,16 @@ import { PLAN_SQL, type PlanStatus } from './plan';
 import { describeChange, type AppSwitchesRow, type SwitchTtsProvider } from './switches';
 import { COST_RANGE_DAYS, type CostRange } from './costs';
 import { QUALITY_RANGE_DAYS, type QualityRange } from './quality';
+import {
+  LOW_FEELINGS,
+  STRUGGLE_RANGE_DAYS,
+  TREND_WEEKS,
+  type AnswerCount,
+  type MatrixCell,
+  type StruggleQuestion,
+  type StruggleRange,
+  type WeekCount,
+} from './struggles';
 import { FUNNEL_RANGE_DAYS, type FunnelRange } from './funnel';
 import { screenRank } from './onboarding';
 import { NOTIF_RANGE_DAYS, type NotificationParams } from './notifications';
@@ -3080,6 +3090,123 @@ export async function getQuality(params: { range: QualityRange }): Promise<Quali
         rules,
         byArtifact,
         crisis,
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// User Struggles: obstacles, mood and main goal from onboarding answers
+// ---------------------------------------------------------------------------
+
+export interface StrugglesResult {
+  generatedAt: string;
+  /** People in range who answered at least one of the three questions. */
+  respondents: number;
+  /** People who answered each question. */
+  answered: Record<StruggleQuestion, number>;
+  counts: AnswerCount[];
+  matrix: MatrixCell[];
+  weeks: WeekCount[];
+}
+
+export async function getStruggles(params: { range: StruggleRange }): Promise<StrugglesResult> {
+  return cachedQuery(`struggles:${params.range}`, () =>
+    readOnly(async (query) => {
+      const days = STRUGGLE_RANGE_DAYS[params.range];
+      const since = days === null ? '1970-01-01T00:00:00Z' : hoursAgo(days * 24);
+      // Signed-in, not a test account, signed up since $1; their latest answer
+      // per screen; one row per (person, question, value). Labels only, no free text.
+      const answersCte = `cohort as materialized (
+           select u.id as user_id, u.created_at
+             from auth.users u
+            where u.created_at >= $1::timestamptz
+              and not coalesce(u.is_anonymous, false)
+              and not ${testAccountSql('u.id')}
+         ),
+         latest as materialized (
+           select distinct on (oa.user_id, oa.screen_id) oa.user_id, oa.screen_id, oa.answer
+             from public.onboarding_answers oa
+             join cohort c on c.user_id = oa.user_id
+            where oa.screen_id in ('a04-goals', 'q-priority', 'a05-feeling', 'a06-obstacle')
+              and not coalesce(oa.skipped, false)
+            order by oa.user_id, oa.screen_id, oa.created_at desc
+         ),
+         ans as materialized (
+           select s.user_id, s.question, s.value
+             from (
+               select l.user_id, 'obstacle' as question, v.value
+                 from latest l
+                cross join lateral jsonb_array_elements_text(
+                  case jsonb_typeof(l.answer) when 'array' then l.answer
+                       when 'string' then jsonb_build_array(l.answer) else '[]'::jsonb end) as v(value)
+                where l.screen_id = 'a06-obstacle'
+               union all
+               select l.user_id, 'feeling', l.answer #>> '{}'
+                 from latest l
+                where l.screen_id = 'a05-feeling' and jsonb_typeof(l.answer) = 'string'
+               union all
+               select g.user_id, 'goal',
+                      coalesce(case jsonb_typeof(p.answer) when 'string' then p.answer #>> '{}' end,
+                               case jsonb_typeof(g.answer) when 'array' then g.answer ->> 0
+                                    when 'string' then g.answer #>> '{}' end)
+                 from latest g
+                 left join latest p on p.user_id = g.user_id and p.screen_id = 'q-priority'
+                where g.screen_id = 'a04-goals'
+             ) s
+            where nullif(trim(s.value), '') is not null
+         )`;
+
+      const counts = await query<AnswerCount>(
+        `with ${answersCte}
+         select a.question, a.value, count(distinct a.user_id)::int as users
+           from ans a
+          group by a.question, a.value`,
+        [since],
+      );
+
+      const totals = await query<{ question: StruggleQuestion | 'any'; users: number }>(
+        `with ${answersCte}
+         select a.question, count(distinct a.user_id)::int as users from ans a group by a.question
+         union all
+         select 'any', count(distinct a.user_id)::int from ans a`,
+        [since],
+      );
+
+      const matrix = await query<MatrixCell>(
+        `with ${answersCte}
+         select o.value as obstacle, g.value as goal, count(distinct o.user_id)::int as users
+           from ans o
+           join ans g on g.user_id = o.user_id and g.question = 'goal'
+          where o.question = 'obstacle'
+          group by o.value, g.value`,
+        [since],
+      );
+
+      // Mood by sign-up week (Monday, UTC), for the trend chart.
+      const weeks = await query<WeekCount>(
+        `with ${answersCte}
+         select to_char(date_trunc('week', c.created_at at time zone 'UTC')::date, 'YYYY-MM-DD') as week,
+                count(*)::int as answered,
+                count(*) filter (where a.value = any($2::text[]))::int as low
+           from ans a
+           join cohort c on c.user_id = a.user_id
+          where a.question = 'feeling'
+            and c.created_at >= date_trunc('week', now() at time zone 'UTC') - interval '${TREND_WEEKS - 1} weeks'
+          group by 1
+          order by 1`,
+        [since, [...LOW_FEELINGS]],
+      );
+
+      const total = (q: StruggleQuestion | 'any') =>
+        totals.find((t) => t.question === q)?.users ?? 0;
+      return {
+        generatedAt: new Date().toISOString(),
+        respondents: total('any'),
+        answered: { obstacle: total('obstacle'), feeling: total('feeling'), goal: total('goal') },
+        counts,
+        matrix,
+        weeks,
       };
     }),
   );
