@@ -15,7 +15,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   await requireAdmin();
   const params = parseJobParams(await searchParams);
   return (
-    <HydrationBoundary state={prefetched(jobsQuery(params), () => getJobs(params))}>
+    <HydrationBoundary state={await prefetched(jobsQuery(params), () => getJobs(params))}>
       <JobsView />
     </HydrationBoundary>
   );

@@ -20,7 +20,7 @@ export default async function QualityPage({
   await requireAdmin();
   const params = parseQualityParams(await searchParams);
   return (
-    <HydrationBoundary state={prefetched(qualityQuery(params), () => getQuality(params))}>
+    <HydrationBoundary state={await prefetched(qualityQuery(params), () => getQuality(params))}>
       <QualityView />
     </HydrationBoundary>
   );

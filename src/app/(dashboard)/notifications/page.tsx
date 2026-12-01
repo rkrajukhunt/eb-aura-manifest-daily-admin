@@ -21,7 +21,7 @@ export default async function NotificationsPage({
   const params = parseNotificationParams(await searchParams);
   return (
     <HydrationBoundary
-      state={prefetched(notificationsQuery(params), () => getNotifications(params))}
+      state={await prefetched(notificationsQuery(params), () => getNotifications(params))}
     >
       <NotificationsView />
     </HydrationBoundary>

@@ -19,7 +19,7 @@ export default async function UsersPage({
   await requireAdmin();
   const params = parseUserListParams(await searchParams);
   const queryClient = getServerQueryClient();
-  void queryClient.prefetchQuery({ ...usersQuery(params), queryFn: () => listUsers(params) });
+  await queryClient.prefetchQuery({ ...usersQuery(params), queryFn: () => listUsers(params) });
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
       <UsersView />

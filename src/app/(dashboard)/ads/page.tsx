@@ -25,7 +25,7 @@ export default async function AdsPage({
   await requireAdmin();
   const range = parseAdsRange(await searchParams);
   return (
-    <HydrationBoundary state={prefetched(adsQuery(range), () => loadAds(range))}>
+    <HydrationBoundary state={await prefetched(adsQuery(range), () => loadAds(range))}>
       <AdsView />
     </HydrationBoundary>
   );

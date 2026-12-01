@@ -19,7 +19,7 @@ export default async function SubscriptionsPage({
   await requireAdmin();
   const params = parseSubscriptionParams(await searchParams);
   const queryClient = getServerQueryClient();
-  void queryClient.prefetchQuery({
+  await queryClient.prefetchQuery({
     ...subscriptionsQuery(params),
     queryFn: () => getSubscriptions(params),
   });

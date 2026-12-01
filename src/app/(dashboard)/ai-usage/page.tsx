@@ -20,7 +20,7 @@ export default async function AiUsagePage({
   await requireAdmin();
   const params = parseAiUsageParams(await searchParams);
   return (
-    <HydrationBoundary state={prefetched(aiUsageQuery(params), () => loadAiUsage(params))}>
+    <HydrationBoundary state={await prefetched(aiUsageQuery(params), () => loadAiUsage(params))}>
       <AiUsageView />
     </HydrationBoundary>
   );

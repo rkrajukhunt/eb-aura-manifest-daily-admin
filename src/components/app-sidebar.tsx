@@ -2,7 +2,7 @@
 
 import { UserButton } from '@clerk/nextjs';
 import { Database, Gauge } from 'lucide-react';
-import Link from 'next/link';
+import Link, { useLinkStatus } from 'next/link';
 import { usePathname } from 'next/navigation';
 
 import {
@@ -19,6 +19,20 @@ import {
   SidebarRail,
 } from '@/components/ui/sidebar';
 import { NAV } from '@/lib/nav';
+
+/**
+ * Pages swap only once they are ready (no loading skeleton), so while a click
+ * is in flight the link shows a small pulsing dot instead.
+ */
+function PendingDot() {
+  const { pending } = useLinkStatus();
+  return pending ? (
+    <span
+      aria-hidden
+      className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-sidebar-primary"
+    />
+  ) : null;
+}
 
 function isActive(pathname: string, href: string): boolean {
   return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
@@ -69,6 +83,7 @@ export function AppSidebar({
                         <Link href={link.href} aria-current={active ? 'page' : undefined}>
                           <link.icon />
                           <span>{link.label}</span>
+                          <PendingDot />
                         </Link>
                       </SidebarMenuButton>
                     </SidebarMenuItem>

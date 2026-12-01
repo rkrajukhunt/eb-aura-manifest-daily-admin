@@ -19,7 +19,7 @@ export default async function ActivityPage({
   await requireAdmin();
   const params = parseFeedParams(await searchParams);
   const queryClient = getServerQueryClient();
-  void queryClient.prefetchQuery({ ...activityQuery(params), queryFn: () => getFeed(params) });
+  await queryClient.prefetchQuery({ ...activityQuery(params), queryFn: () => getFeed(params) });
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
       <ActivityView />

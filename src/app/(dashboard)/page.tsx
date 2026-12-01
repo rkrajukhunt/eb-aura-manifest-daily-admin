@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: 'Overview' };
 export default async function OverviewPage() {
   await requireAdmin();
   const queryClient = getServerQueryClient();
-  void queryClient.prefetchQuery({ ...overviewQuery(), queryFn: loadOverview });
+  await queryClient.prefetchQuery({ ...overviewQuery(), queryFn: loadOverview });
   return (
     <HydrationBoundary state={dehydrate(queryClient)}>
       <OverviewView />

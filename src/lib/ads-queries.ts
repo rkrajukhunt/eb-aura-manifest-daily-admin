@@ -1,6 +1,7 @@
 import 'server-only';
 
 import type { AdsRange } from './ads';
+import { cachedQuery } from './cache';
 import { readOnly, tableExists } from './db';
 
 /**
@@ -92,22 +93,25 @@ const EMPTY_TOTALS: AdsTotals = {
 const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
 
 export async function getAds(range: AdsRange): Promise<AdsData> {
-  return readOnly(async (query, { timeZone }) => {
-    const [insights, revenuecat, attribution] = await Promise.all([
-      tableExists(query, 'public.meta_ad_insights_daily'),
-      tableExists(query, 'public.revenuecat_metrics_daily'),
-      tableExists(query, 'public.user_attribution'),
-    ]);
-    const args = [range.from, range.to];
+  // Meta and RevenueCat rows land once a day; the shared short cache keeps tab
+  // switches instant (Refresh clears it).
+  return cachedQuery(`ads:${range.from}:${range.to}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const [insights, revenuecat, attribution] = await Promise.all([
+        tableExists(query, 'public.meta_ad_insights_daily'),
+        tableExists(query, 'public.revenuecat_metrics_daily'),
+        tableExists(query, 'public.user_attribution'),
+      ]);
+      const args = [range.from, range.to];
 
-    let totals = EMPTY_TOTALS;
-    let campaigns: CampaignRow[] = [];
-    let insightsAsOf: string | null = null;
-    const spendByDay = new Map<string, number>();
+      let totals = EMPTY_TOTALS;
+      let campaigns: CampaignRow[] = [];
+      let insightsAsOf: string | null = null;
+      const spendByDay = new Map<string, number>();
 
-    if (insights) {
-      const [t] = await query<Record<string, unknown>>(
-        `select coalesce(sum(spend), 0) as spend,
+      if (insights) {
+        const [t] = await query<Record<string, unknown>>(
+          `select coalesce(sum(spend), 0) as spend,
                 coalesce(min(currency), 'INR') as currency,
                 coalesce(sum(impressions), 0) as impressions,
                 coalesce(sum(clicks), 0) as clicks,
@@ -119,23 +123,23 @@ export async function getAds(range: AdsRange): Promise<AdsData> {
                 max(fetched_at) as as_of
            from public.meta_ad_insights_daily
           where date between $1::date and $2::date`,
-        args,
-      );
-      totals = {
-        spend: n(t?.spend),
-        currency: String(t?.currency ?? 'INR'),
-        impressions: n(t?.impressions),
-        clicks: n(t?.clicks),
-        installs: n(t?.installs),
-        registrations: n(t?.registrations),
-        metaTrials: n(t?.trials),
-        metaSubscribes: n(t?.subscribes),
-        metaSubscribeValue: n(t?.subscribe_value),
-      };
-      insightsAsOf = (t?.as_of as string | null) ?? null;
+          args,
+        );
+        totals = {
+          spend: n(t?.spend),
+          currency: String(t?.currency ?? 'INR'),
+          impressions: n(t?.impressions),
+          clicks: n(t?.clicks),
+          installs: n(t?.installs),
+          registrations: n(t?.registrations),
+          metaTrials: n(t?.trials),
+          metaSubscribes: n(t?.subscribes),
+          metaSubscribeValue: n(t?.subscribe_value),
+        };
+        insightsAsOf = (t?.as_of as string | null) ?? null;
 
-      const rows = await query<Record<string, unknown>>(
-        `select campaign_id, max(campaign_name) as campaign_name, max(platform) as platform,
+        const rows = await query<Record<string, unknown>>(
+          `select campaign_id, max(campaign_name) as campaign_name, max(platform) as platform,
                 sum(spend) as spend, min(currency) as currency, sum(installs) as installs,
                 sum(trials) as trials, sum(subscribes) as subscribes,
                 sum(subscribe_value) as subscribe_value
@@ -144,73 +148,73 @@ export async function getAds(range: AdsRange): Promise<AdsData> {
           group by campaign_id
           order by sum(spend) desc
           limit 100`,
+          args,
+        );
+        campaigns = rows.map((r) => ({
+          campaignId: String(r.campaign_id),
+          campaignName: String(r.campaign_name ?? ''),
+          platform: String(r.platform ?? 'unknown'),
+          spend: n(r.spend),
+          currency: String(r.currency ?? 'INR'),
+          installs: n(r.installs),
+          trials: n(r.trials),
+          subscribes: n(r.subscribes),
+          subscribeValue: n(r.subscribe_value),
+        }));
+
+        for (const r of await query<{ date: string; spend: unknown }>(
+          `select date, sum(spend) as spend from public.meta_ad_insights_daily
+          where date between $1::date and $2::date group by date`,
+          args,
+        )) {
+          spendByDay.set(r.date, n(r.spend));
+        }
+      }
+
+      const [s] = await query<{ signups: unknown }>(
+        `select count(*) as signups from auth.users
+        where created_at >= $1::date and created_at < ($2::date + 1)`,
         args,
       );
-      campaigns = rows.map((r) => ({
-        campaignId: String(r.campaign_id),
-        campaignName: String(r.campaign_name ?? ''),
-        platform: String(r.platform ?? 'unknown'),
-        spend: n(r.spend),
-        currency: String(r.currency ?? 'INR'),
-        installs: n(r.installs),
-        trials: n(r.trials),
-        subscribes: n(r.subscribes),
-        subscribeValue: n(r.subscribe_value),
-      }));
 
-      for (const r of await query<{ date: string; spend: unknown }>(
-        `select date, sum(spend) as spend from public.meta_ad_insights_daily
-          where date between $1::date and $2::date group by date`,
-        args,
-      )) {
-        spendByDay.set(r.date, n(r.spend));
-      }
-    }
-
-    const [s] = await query<{ signups: unknown }>(
-      `select count(*) as signups from auth.users
-        where created_at >= $1::date and created_at < ($2::date + 1)`,
-      args,
-    );
-
-    let rc: RevenueCatTotals = { trials: 0, newPaid: 0, revenueUsd: 0 };
-    let revenuecatAsOf: string | null = null;
-    const rcByDay = new Map<string, { trials: number; newPaid: number }>();
-    if (revenuecat) {
-      const rows = await query<Record<string, unknown>>(
-        `select date, new_trials, new_paid, revenue_usd, fetched_at
+      let rc: RevenueCatTotals = { trials: 0, newPaid: 0, revenueUsd: 0 };
+      let revenuecatAsOf: string | null = null;
+      const rcByDay = new Map<string, { trials: number; newPaid: number }>();
+      if (revenuecat) {
+        const rows = await query<Record<string, unknown>>(
+          `select date, new_trials, new_paid, revenue_usd, fetched_at
            from public.revenuecat_metrics_daily
           where date between $1::date and $2::date`,
-        args,
-      );
-      for (const r of rows) {
-        rc = {
-          trials: rc.trials + n(r.new_trials),
-          newPaid: rc.newPaid + n(r.new_paid),
-          revenueUsd: rc.revenueUsd + n(r.revenue_usd),
-        };
-        rcByDay.set(String(r.date), { trials: n(r.new_trials), newPaid: n(r.new_paid) });
-        const at = r.fetched_at as string | null;
-        if (at && (!revenuecatAsOf || at > revenuecatAsOf)) revenuecatAsOf = at;
+          args,
+        );
+        for (const r of rows) {
+          rc = {
+            trials: rc.trials + n(r.new_trials),
+            newPaid: rc.newPaid + n(r.new_paid),
+            revenueUsd: rc.revenueUsd + n(r.revenue_usd),
+          };
+          rcByDay.set(String(r.date), { trials: n(r.new_trials), newPaid: n(r.new_paid) });
+          const at = r.fetched_at as string | null;
+          if (at && (!revenuecatAsOf || at > revenuecatAsOf)) revenuecatAsOf = at;
+        }
       }
-    }
 
-    const days: AdsDay[] = [];
-    for (let t = Date.parse(range.from); t <= Date.parse(range.to); t += 86_400_000) {
-      const date = new Date(t).toISOString().slice(0, 10);
-      days.push({
-        date,
-        spend: spendByDay.get(date) ?? 0,
-        trials: rcByDay.get(date)?.trials ?? 0,
-        newPaid: rcByDay.get(date)?.newPaid ?? 0,
-      });
-    }
+      const days: AdsDay[] = [];
+      for (let t = Date.parse(range.from); t <= Date.parse(range.to); t += 86_400_000) {
+        const date = new Date(t).toISOString().slice(0, 10);
+        days.push({
+          date,
+          spend: spendByDay.get(date) ?? 0,
+          trials: rcByDay.get(date)?.trials ?? 0,
+          newPaid: rcByDay.get(date)?.newPaid ?? 0,
+        });
+      }
 
-    let attributionRows: AttributionRow[] = [];
-    if (attribution) {
-      const hasInternal = await tableExists(query, 'public.internal_accounts');
-      const rows = await query<Record<string, unknown>>(
-        `select ua.campaign_id, max(ua.campaign_name) as campaign_name,
+      let attributionRows: AttributionRow[] = [];
+      if (attribution) {
+        const hasInternal = await tableExists(query, 'public.internal_accounts');
+        const rows = await query<Record<string, unknown>>(
+          `select ua.campaign_id, max(ua.campaign_name) as campaign_name,
                 count(*) as users,
                 count(*) filter (where s.period_type = 'trial' or s.entitlement = 'premium') as trials,
                 count(*) filter (where s.entitlement = 'premium' and s.period_type is distinct from 'trial') as paid
@@ -223,29 +227,30 @@ export async function getAds(range: AdsRange): Promise<AdsData> {
           group by ua.campaign_id
           order by count(*) desc
           limit 100`,
-        args,
-      );
-      attributionRows = rows.map((r) => ({
-        campaignId: (r.campaign_id as string | null) ?? null,
-        campaignName: (r.campaign_name as string | null) ?? null,
-        users: n(r.users),
-        trials: n(r.trials),
-        paid: n(r.paid),
-      }));
-    }
+          args,
+        );
+        attributionRows = rows.map((r) => ({
+          campaignId: (r.campaign_id as string | null) ?? null,
+          campaignName: (r.campaign_name as string | null) ?? null,
+          users: n(r.users),
+          trials: n(r.trials),
+          paid: n(r.paid),
+        }));
+      }
 
-    return {
-      ready: { insights, revenuecat, attribution },
-      totals,
-      signups: n(s?.signups),
-      revenuecat: rc,
-      days,
-      campaigns,
-      attribution: attributionRows,
-      insightsAsOf,
-      revenuecatAsOf,
-      timeZone,
-      generatedAt: new Date().toISOString(),
-    };
-  });
+      return {
+        ready: { insights, revenuecat, attribution },
+        totals,
+        signups: n(s?.signups),
+        revenuecat: rc,
+        days,
+        campaigns,
+        attribution: attributionRows,
+        insightsAsOf,
+        revenuecatAsOf,
+        timeZone,
+        generatedAt: new Date().toISOString(),
+      };
+    }),
+  );
 }

@@ -20,7 +20,7 @@ export default async function FunnelPage({
   await requireAdmin();
   const params = parseFunnelParams(await searchParams);
   return (
-    <HydrationBoundary state={prefetched(funnelQuery(params), () => getFunnel(params))}>
+    <HydrationBoundary state={await prefetched(funnelQuery(params), () => getFunnel(params))}>
       <FunnelView />
     </HydrationBoundary>
   );
