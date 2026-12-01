@@ -16,6 +16,9 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Dev only: hide the "Rendering…" badge that shows on every page change,
+  // which reads as a loading state. Errors still open the overlay.
+  devIndicators: false,
   reactStrictMode: true,
   // Builds stay self-contained: `next build` must not reach for the network.
   images: { unoptimized: true },
