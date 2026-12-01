@@ -61,13 +61,13 @@ export function OverviewView() {
         title="Overview"
         description={
           query.data
-            ? `Live from the database · updated ${formatDateTime(query.data.overview.generatedAt, query.data.overview.timeZone)} (${query.data.overview.timeZone})`
-            : 'Live from the database'
+            ? `Read from the database ${formatDateTime(query.data.overview.generatedAt, query.data.overview.timeZone)} (${query.data.overview.timeZone})`
+            : 'Read from the database'
         }
         actions={
           <RefreshControls
-            {...live}
-            refresh={() => void live.refresh()}
+            enabled={live.enabled}
+            setEnabled={live.setEnabled}
             seconds={REFRESH_SECONDS}
           />
         }

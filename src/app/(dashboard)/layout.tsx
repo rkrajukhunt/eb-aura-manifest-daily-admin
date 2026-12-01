@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import type { ReactNode } from 'react';
 
+import { RefreshDataButton } from '@/components/admin/refresh-data-button';
 import { AppSidebar } from '@/components/app-sidebar';
 import { Separator } from '@/components/ui/separator';
 import {
@@ -42,6 +43,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
           <span className="hidden truncate text-sm text-muted-foreground sm:inline">
             Read-only · app versions editable · test users via backend
           </span>
+          <RefreshDataButton />
         </header>
         {children}
       </SidebarInset>

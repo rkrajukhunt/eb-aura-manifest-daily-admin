@@ -1,19 +1,19 @@
 import { defaultShouldDehydrateQuery, isServer, QueryClient } from '@tanstack/react-query';
 
 /**
- * How long fetched data counts as fresh. Matches the server-side query cache's
- * fresh window (lib/cache.ts), so a tab switch inside 20 s shows what is
- * already on screen instead of refetching.
+ * Fetched data stays fresh until Refresh (hooks/use-refresh-data.ts) marks it
+ * stale: going back to a page shows what was already loaded, with no request.
  */
-export const STALE_TIME_MS = 20_000;
+export const STALE_TIME_MS = Number.POSITIVE_INFINITY;
 
 export function makeQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: STALE_TIME_MS,
-        // An internal tool on a laptop: refetch when the admin comes back to the tab.
-        refetchOnWindowFocus: true,
+        // Coming back to the tab is not a reason to hit the database.
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
         retry: 1,
       },
       dehydrate: {

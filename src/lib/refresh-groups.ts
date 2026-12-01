@@ -1,0 +1,36 @@
+/**
+ * Which server cache groups (lib/cache.ts key prefixes) feed each page query
+ * (src/queries, by the first part of its query key). Refresh on a page clears
+ * exactly these, so the next read of that page goes to the database and every
+ * other page keeps serving its cached data.
+ */
+export const REFRESH_GROUPS = {
+  overview: ['overview', 'device-breakdown', 'ai-cost-summary'],
+  activity: ['feed'],
+  users: ['users'],
+  user: ['user', 'user-ai'],
+  'user-data': ['user-data'],
+  subscriptions: ['subscriptions'],
+  jobs: ['jobs'],
+  funnel: ['funnel'],
+  quality: ['quality'],
+  costs: ['costs'],
+  notifications: ['notifications'],
+  'ai-usage': ['ai-usage', 'tts-usage'],
+  support: ['support', 'web-support'],
+  ads: ['ads'],
+  'app-config': ['app-config', 'app-switches'],
+  'test-users': ['admin-actions'],
+} as const satisfies Record<string, readonly string[]>;
+
+export type RefreshName = keyof typeof REFRESH_GROUPS;
+
+/** The cache groups behind these query names; unknown names are ignored. */
+export function groupsFor(names: readonly unknown[]): string[] {
+  const groups = new Set<string>();
+  for (const name of names) {
+    if (typeof name !== 'string' || !Object.hasOwn(REFRESH_GROUPS, name)) continue;
+    for (const group of REFRESH_GROUPS[name as RefreshName]) groups.add(group);
+  }
+  return [...groups];
+}

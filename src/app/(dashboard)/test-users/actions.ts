@@ -79,7 +79,7 @@ export async function executeChunkAction(input: {
       userIds: ids,
       ...(input.actionId ? { actionId: input.actionId } : {}),
     });
-    invalidateQueryCache();
+    await invalidateQueryCache();
     return { ok: true, value };
   } catch (error) {
     return failure(error);
@@ -102,7 +102,7 @@ export async function markInternalAction(input: {
 
   try {
     const result = await markInternal({ userId, actor, ...(note ? { note } : {}) });
-    invalidateQueryCache();
+    await invalidateQueryCache();
     return {
       ok: true,
       value:

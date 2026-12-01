@@ -23,9 +23,10 @@ const nextConfig: NextConfig = {
   // Builds stay self-contained: `next build` must not reach for the network.
   images: { unoptimized: true },
   experimental: {
-    // Keep visited pages in the browser's router cache for 30 s, so going
-    // back to a page is instant; its query still refetches when stale.
-    staleTimes: { dynamic: 30 },
+    // Keep visited pages in the browser's router cache for 5 min, so going
+    // back to a page needs no server round trip at all. Data only changes
+    // on Refresh, so there is nothing newer to fetch in between.
+    staleTimes: { dynamic: 300 },
   },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];

@@ -81,7 +81,7 @@ export async function saveAppConfig(values: FormValues): Promise<SaveResult<AppC
       `latest ${saved.latestVersion} → ${next.latestVersion} ` +
       `(by ${(await adminIdentity()) ?? 'unknown admin'})`,
   );
-  invalidateQueryCache('app-config');
+  await invalidateQueryCache('app-config');
   return {
     ok: true,
     message: `Saved. ${PLATFORM_LABELS[next.platform]} apps pick this up within about a minute.`,
@@ -109,7 +109,7 @@ export async function saveAppSwitches(values: FormValues): Promise<SaveResult<Sw
   }
 
   console.warn(`[admin/switches] changed by ${updatedBy}`);
-  invalidateQueryCache('app-switches');
+  await invalidateQueryCache('app-switches');
   return {
     ok: true,
     message: 'Saved. The apps and the backend pick this up within about a minute.',

@@ -86,8 +86,8 @@ export function SupportView() {
         }
         actions={
           <RefreshControls
-            {...live}
-            refresh={() => void live.refresh()}
+            enabled={live.enabled}
+            setEnabled={live.setEnabled}
             seconds={REFRESH_SECONDS}
           />
         }

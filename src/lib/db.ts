@@ -99,9 +99,12 @@ function getPool(): { pool: pg.Pool; config: DbConfig } {
   if (globalThis.__auraAdminPool?.key === key) {
     return { pool: globalThis.__auraAdminPool.pool, config };
   }
-  void globalThis.__auraAdminPool?.pool.end().catch(() => undefined);
+  if (globalThis.__auraAdminPool) {
+    // A different database than before (dev only): its cached reads are wrong now.
+    void globalThis.__auraAdminPool.pool.end().catch(() => undefined);
+    void invalidateQueryCache();
+  }
   globalThis.__auraAdminTables = new Set();
-  invalidateQueryCache();
 
   const pool = new pg.Pool({
     connectionString: withoutSslParams(config.DATABASE_URL),
@@ -177,11 +180,13 @@ function getWebPool(): pg.Pool | null {
     result.value.WEB_DATABASE_SSL_CA ?? (process.env.DATABASE_SSL_CA?.trim() || undefined);
   const key = `${url}|${caPath ?? ''}`;
   if (globalThis.__auraAdminWebPool?.key === key) return globalThis.__auraAdminWebPool.pool;
-  void globalThis.__auraAdminWebPool?.pool.end().catch(() => undefined);
+  if (globalThis.__auraAdminWebPool) {
+    void globalThis.__auraAdminWebPool.pool.end().catch(() => undefined);
+    void invalidateQueryCache('web-support');
+  }
   for (const k of globalThis.__auraAdminTables ?? []) {
     if (k.startsWith('web:')) globalThis.__auraAdminTables?.delete(k);
   }
-  invalidateQueryCache('web-support:');
 
   const pool = new pg.Pool({
     connectionString: withoutSslParams(url),

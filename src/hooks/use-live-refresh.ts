@@ -1,31 +1,23 @@
 'use client';
 
-import { useQueryClient, type QueryKey } from '@tanstack/react-query';
+import type { QueryKey } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 
-import { refreshDashboardCache } from '@/app/(dashboard)/actions';
+import { useRefreshData } from './use-refresh-data';
 
 /**
- * Live pages (Overview, Activity, Support): refetch on an interval while the
- * tab is visible, clearing the server's short query cache first so the
- * numbers are really new. Returns a manual refresh for the Refresh button.
+ * Live pages (Overview, Activity, Support): an opt-in auto-refresh that
+ * re-reads this page's data from the database every `seconds` while the tab
+ * is visible. Off by default, so the page shows cached data until Refresh.
  */
 export function useLiveRefresh(queryKey: QueryKey, seconds = 60) {
-  const queryClient = useQueryClient();
-  const [enabled, setEnabled] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const { refresh: refreshData, refreshing } = useRefreshData();
+  const [enabled, setEnabled] = useState(false);
 
-  // Callers pass a fresh array each render; key the callback on its contents.
-  const keyHash = JSON.stringify(queryKey);
+  const name = typeof queryKey[0] === 'string' ? queryKey[0] : null;
   const refresh = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      await refreshDashboardCache().catch(() => undefined);
-      await queryClient.invalidateQueries({ queryKey: JSON.parse(keyHash) as QueryKey });
-    } finally {
-      setRefreshing(false);
-    }
-  }, [queryClient, keyHash]);
+    if (name) await refreshData([name]);
+  }, [refreshData, name]);
 
   useEffect(() => {
     if (!enabled) return;
