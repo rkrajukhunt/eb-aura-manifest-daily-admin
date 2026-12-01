@@ -108,10 +108,16 @@ export function ColumnChart({
               />
             }
           />
-          <Bar dataKey="value" fill="var(--color-value)" radius={[3, 3, 0, 0]} />
+          <Bar
+            dataKey="value"
+            fill="var(--color-value)"
+            radius={[3, 3, 0, 0]}
+            isAnimationActive={false}
+          />
           {hasSecondary ? (
             <Line
               dataKey="secondary"
+              isAnimationActive={false}
               stroke="var(--color-secondary)"
               strokeWidth={2}
               dot={false}
@@ -253,6 +259,7 @@ export function StackedColumnChart({
               key={s.key}
               dataKey={safe.get(s.key) ?? s.key}
               stackId="stack"
+              isAnimationActive={false}
               fill={`var(--color-${safe.get(s.key) ?? s.key})`}
               radius={i === series.length - 1 ? [3, 3, 0, 0] : 0}
             />
