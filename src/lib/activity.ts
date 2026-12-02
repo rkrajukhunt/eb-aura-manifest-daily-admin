@@ -69,6 +69,7 @@ export const ACTIONS = {
   gratitude_written: { label: 'Wrote a gratitude entry', group: 'gratitude', system: false },
   notification_opened: { label: 'Opened a notification', group: 'notifications', system: false },
   push_enabled: { label: 'Turned on notifications', group: 'notifications', system: false },
+  paywall: { label: 'On the paywall', group: 'billing', system: false },
   subscription_app: { label: 'Subscription (in app)', group: 'billing', system: false },
   notification_sent: { label: 'Was sent a notification', group: 'notifications', system: true },
   subscription_store: { label: 'Subscription (store)', group: 'billing', system: true },
@@ -124,6 +125,32 @@ const SUBSCRIPTION_EVENT_LABELS: Record<string, string> = {
   TRANSFER: 'Subscription transferred',
 };
 
+/**
+ * What she did on the post-letter paywall (`paywall_events`, app 2026-12-02+).
+ * The detail is `event` or `event:sku-or-reason`.
+ */
+export const PAYWALL_EVENT_LABELS: Record<string, string> = {
+  reached: 'Reached the paywall (after the letter, no trial yet)',
+  opened: 'Opened the paywall',
+  plans_loaded: 'Paywall: plans loaded',
+  plans_unavailable: "Paywall: plans didn't load",
+  purchase_tapped: 'Paywall: tapped a plan',
+  purchase_cancelled: "Paywall: closed the store's payment sheet",
+  purchase_failed: 'Paywall: purchase failed',
+  purchase_unavailable: 'Paywall: plan not available in the store',
+  purchased: 'Paywall: started a trial or subscription',
+  restore_tapped: 'Paywall: tapped Restore',
+  restored: 'Paywall: restored a purchase',
+  restore_nothing: 'Paywall: Restore found nothing',
+  restore_elsewhere: 'Paywall: purchase belongs to another account',
+  left_without_plans: 'Paywall: continued without plans',
+  dismissed: 'Paywall: closed it',
+};
+
+/** `app_active` detail when she has finished onboarding but never bought: the
+ * hard paywall is all she can see. */
+export const AT_PAYWALL = 'at_paywall';
+
 const JOB_STATUS_LABELS: Record<string, string> = {
   queued: 'queued',
   running: 'running',
@@ -154,6 +181,13 @@ export function describeAction(action: string, detail: string | null): string {
       return SUBSCRIPTION_EVENT_LABELS[detail] ?? `Subscription: ${humanize(detail)}`;
     case 'signed_in':
       return `Signed in with ${PROVIDER_LABELS[detail] ?? detail}`;
+    case 'app_active':
+      return detail === AT_PAYWALL ? 'Opened the app · at the paywall' : info.label;
+    case 'paywall': {
+      const [event = '', extra] = detail.split(':', 2);
+      const label = PAYWALL_EVENT_LABELS[event] ?? `Paywall: ${humanize(event)}`;
+      return extra ? `${label} · ${extra.replaceAll('_', ' ')}` : label;
+    }
     case 'onboarding_answered':
       return `Answered onboarding (${detail} ${detail === '1' ? 'answer' : 'answers'})`;
     case 'letter_requested':
@@ -196,6 +230,18 @@ interface Source {
   sql: (where: Where) => string;
 }
 
+/**
+ * She finished onboarding, is not an internal account, and has never had a
+ * store product: on the hard paywall, that is the only screen she can reach.
+ */
+const STUCK_AT_PAYWALL = (userCol: string, atCol?: string) =>
+  `exists (select 1 from public.profiles pp
+            where pp.user_id = ${userCol} and pp.onboarding_completed_at is not null
+              ${atCol ? `and ${atCol} >= pp.onboarding_completed_at` : ''})
+   and not exists (select 1 from public.subscription_state ss
+                    where ss.user_id = ${userCol} and ss.product_id is not null)
+   and not exists (select 1 from public.internal_accounts ia where ia.user_id = ${userCol})`;
+
 const userJobArtifacts = `('letter', 'ondemand', 'refine', 'affirmation_guided')`;
 const appSubscriptionEvents = `(${APP_SUBSCRIPTION_EVENTS.map((e) => `'${e}'`).join(', ')})`;
 
@@ -226,7 +272,8 @@ const SOURCES: readonly Source[] = [
     // signed-in device), covers both.
     actions: ['app_active'],
     sql: (w) =>
-      `select x.user_id, x.at, 'app_active', null
+      `select x.user_id, x.at, 'app_active',
+              case when ${STUCK_AT_PAYWALL('x.user_id', 'x.at')} then text '${AT_PAYWALL}' end
        from (
          select s.user_id,
                 greatest(s.refreshed_at at time zone 'UTC', s.updated_at, s.created_at, rt.last_at) as at
@@ -261,7 +308,12 @@ const SOURCES: readonly Source[] = [
        from public.profiles p
        where ${w('p.updated_at', 'p.user_id')}
          and p.onboarding_completed_at is not null
-         and p.updated_at > p.onboarding_completed_at + interval '5 seconds'`,
+         and p.updated_at > p.onboarding_completed_at + interval '5 seconds'
+         -- Until 2026-12-02 the sync-last-active cron (:12/:27/:42/:57) stamped
+         -- updated_at with last_active_at; those aren't edits. The migration
+         -- 20261202093000 stops it; this hides the ones already written.
+         and not (extract(minute from p.updated_at at time zone 'UTC') in (12, 27, 42, 57)
+                  and extract(second from p.updated_at) < 5)`,
   },
   {
     actions: ['memory_edited'],
@@ -357,6 +409,34 @@ const SOURCES: readonly Source[] = [
     sql: (w) =>
       `select nt.user_id, nt.created_at, 'push_enabled', null
        from public.notification_tokens nt where ${w('nt.created_at', 'nt.user_id')}`,
+  },
+  {
+    // Builds before 2026-12-02 log nothing on the paywall. For a user who
+    // never bought, the screen after her first letter IS the paywall: show
+    // "Reached the paywall" one second after the last thing she did with the
+    // letter (ready, played, kept), so it reads as her latest step. Users
+    // with real paywall_events get those instead.
+    actions: ['paywall'],
+    sql: (w) =>
+      `select r.user_id, r.at, 'paywall', 'reached'
+       from (
+         select m.user_id,
+                max(greatest(m.created_at, m.updated_at, m.played_at, m.completed_at, m.favorited_at))
+                  + interval '1 second' as at
+         from public.moments m
+         where m.type = 'letter' and m.status = 'ready' and m.milestone_day is null
+           and ${STUCK_AT_PAYWALL('m.user_id')}
+           and not exists (select 1 from public.paywall_events pe0 where pe0.user_id = m.user_id)
+         group by m.user_id
+       ) r
+       where ${w('r.at', 'r.user_id')}`,
+  },
+  {
+    actions: ['paywall'],
+    sql: (w) =>
+      `select pe.user_id, pe.created_at, 'paywall',
+              pe.event || coalesce(':' || coalesce(pe.reason, pe.sku), '')
+       from public.paywall_events pe where ${w('pe.created_at', 'pe.user_id')}`,
   },
   {
     actions: ['subscription_app'],

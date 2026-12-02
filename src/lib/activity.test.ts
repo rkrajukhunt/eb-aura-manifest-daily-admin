@@ -126,3 +126,26 @@ describe('describeAction', () => {
     assert.equal(describeAction('gratitude_written', null), 'Wrote a gratitude entry');
   });
 });
+
+describe('paywall activity (2026-12-02)', () => {
+  it('paywall events read as plain sentences, with the reason or SKU', () => {
+    assert.equal(describeAction('paywall', 'opened'), 'Opened the paywall');
+    assert.equal(
+      describeAction('paywall', 'purchase_failed:payment_declined'),
+      'Paywall: purchase failed · payment declined',
+    );
+    assert.equal(
+      describeAction('paywall', 'purchase_cancelled:aura_premium_annual'),
+      "Paywall: closed the store's payment sheet · aura premium annual",
+    );
+    assert.equal(describeAction('paywall', 'brand_new'), 'Paywall: brand new');
+  });
+
+  it('a user who never bought is shown at the paywall, not as a profile edit', () => {
+    assert.equal(describeAction('app_active', 'at_paywall'), 'Opened the app · at the paywall');
+    assert.equal(describeAction('app_active', null), 'Used the app');
+    const sql = activityUnionSql({ includeSystem: false });
+    assert.match(sql, /public\.paywall_events/);
+    assert.match(sql, /in \(12, 27, 42, 57\)/);
+  });
+});
