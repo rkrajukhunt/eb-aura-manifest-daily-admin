@@ -128,15 +128,19 @@ describe('describeAction', () => {
 });
 
 describe('paywall activity (2026-12-02)', () => {
-  it('paywall events read as plain sentences, with the reason or SKU', () => {
-    assert.equal(describeAction('paywall', 'opened'), 'Opened the paywall');
+  it('paywall steps read as plain sentences, with the plan', () => {
+    assert.equal(describeAction('paywall', 'opened'), 'Landed on the paywall');
     assert.equal(
-      describeAction('paywall', 'purchase_failed:payment_declined'),
-      'Paywall: purchase failed · payment declined',
+      describeAction('paywall', 'cancelled:aura_premium_annual'),
+      'Paywall: closed the payment sheet · Annual',
     );
     assert.equal(
-      describeAction('paywall', 'purchase_cancelled:aura_premium_annual'),
-      "Paywall: closed the store's payment sheet · aura premium annual",
+      describeAction('paywall', 'plan_tapped:aura_premium_monthly:monthly'),
+      'Paywall: tapped a plan · Monthly',
+    );
+    assert.equal(
+      describeAction('paywall', 'reached'),
+      'Reached the paywall (after the letter, no trial yet)',
     );
     assert.equal(describeAction('paywall', 'brand_new'), 'Paywall: brand new');
   });

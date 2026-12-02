@@ -131,21 +131,23 @@ const SUBSCRIPTION_EVENT_LABELS: Record<string, string> = {
  */
 export const PAYWALL_EVENT_LABELS: Record<string, string> = {
   reached: 'Reached the paywall (after the letter, no trial yet)',
-  opened: 'Opened the paywall',
-  plans_loaded: 'Paywall: plans loaded',
-  plans_unavailable: "Paywall: plans didn't load",
-  purchase_tapped: 'Paywall: tapped a plan',
-  purchase_cancelled: "Paywall: closed the store's payment sheet",
-  purchase_failed: 'Paywall: purchase failed',
-  purchase_unavailable: 'Paywall: plan not available in the store',
+  opened: 'Landed on the paywall',
+  plan_tapped: 'Paywall: tapped a plan',
+  cancelled: 'Paywall: closed the payment sheet',
+  failed: "Paywall: payment didn't go through",
   purchased: 'Paywall: started a trial or subscription',
   restore_tapped: 'Paywall: tapped Restore',
-  restored: 'Paywall: restored a purchase',
-  restore_nothing: 'Paywall: Restore found nothing',
-  restore_elsewhere: 'Paywall: purchase belongs to another account',
-  left_without_plans: 'Paywall: continued without plans',
-  dismissed: 'Paywall: closed it',
+  closed: 'Paywall: left it',
 };
+
+/** aura_premium_annual (or …:annual) → Annual. */
+export function planName(sku: string): string {
+  const s = sku.toLowerCase();
+  if (s.includes('annual') || s.includes('year')) return 'Annual';
+  if (s.includes('month')) return 'Monthly';
+  if (s.includes('week')) return 'Weekly';
+  return sku;
+}
 
 /** `app_active` detail when she has finished onboarding but never bought: the
  * hard paywall is all she can see. */
@@ -184,9 +186,9 @@ export function describeAction(action: string, detail: string | null): string {
     case 'app_active':
       return detail === AT_PAYWALL ? 'Opened the app · at the paywall' : info.label;
     case 'paywall': {
-      const [event = '', extra] = detail.split(':', 2);
+      const [event = '', sku] = detail.split(':', 2);
       const label = PAYWALL_EVENT_LABELS[event] ?? `Paywall: ${humanize(event)}`;
-      return extra ? `${label} · ${extra.replaceAll('_', ' ')}` : label;
+      return sku ? `${label} · ${planName(sku)}` : label;
     }
     case 'onboarding_answered':
       return `Answered onboarding (${detail} ${detail === '1' ? 'answer' : 'answers'})`;
@@ -435,7 +437,7 @@ const SOURCES: readonly Source[] = [
     actions: ['paywall'],
     sql: (w) =>
       `select pe.user_id, pe.created_at, 'paywall',
-              pe.event || coalesce(':' || coalesce(pe.reason, pe.sku), '')
+              pe.event || coalesce(':' || pe.sku, '')
        from public.paywall_events pe where ${w('pe.created_at', 'pe.user_id')}`,
   },
   {
