@@ -1,6 +1,7 @@
 import {
   Activity,
   AudioLines,
+  Music,
   BadgeCheck,
   Bell,
   CreditCard,
@@ -54,6 +55,7 @@ export const NAV: { label: string; links: NavLink[] }[] = [
       { href: '/support', label: 'Support', icon: LifeBuoy },
       { href: '/app-config', label: 'App versions & switches', icon: Settings2 },
       { href: '/voices', label: 'Voices', icon: AudioLines },
+      { href: '/music', label: 'Music', icon: Music },
       { href: '/test-users', label: 'Test users', icon: FlaskConical },
     ],
   },

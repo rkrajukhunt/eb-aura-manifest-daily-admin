@@ -9,6 +9,7 @@ import type {
   PurgeMode,
   PurgeOptions,
 } from './test-users';
+import type { AdminBed } from './music';
 import type { AdminVoice } from './voices';
 
 /**
@@ -163,4 +164,13 @@ export function regenerateVoicePreview(key: string, actor: string): Promise<Admi
 export function adminApiBaseUrl(): string | null {
   const config = adminApiConfig();
   return config.ok && config.value.ADMIN_API_URL ? config.value.ADMIN_API_URL : null;
+}
+
+/** Every background track, on or off (Music page). */
+export function listBeds(): Promise<{ beds: AdminBed[] }> {
+  return call('GET', 'ambient-beds');
+}
+
+export function updateBed(key: string, patch: Record<string, unknown>): Promise<AdminBed> {
+  return call('PATCH', `ambient-beds/${encodeURIComponent(key)}`, patch);
 }
