@@ -41,6 +41,8 @@ import type { ProfitArtifactRow, ProfitResult, ProfitUserRow } from '@/lib/queri
 import { cn } from '@/lib/utils';
 import { profitQuery } from '@/queries/profit';
 
+import { OfferSuggestions } from './offer-suggestions';
+
 const KEYS = ['period'] as const;
 const num = { className: 'text-right tabular-nums whitespace-nowrap' };
 
@@ -228,6 +230,8 @@ function Profit({ data, period }: { data: ProfitResult; period: Period }) {
           caption={`${PERIOD_LABELS[period]} revenue, cost and usage`}
         />
       </SectionCard>
+
+      <OfferSuggestions stats={data.costStats} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard

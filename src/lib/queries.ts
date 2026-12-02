@@ -22,6 +22,7 @@ import {
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
+import type { UserCostStats } from './pricing';
 import { PERIOD_COUNT, type Period, type ProfitRow } from './profit';
 import { describeChange, type AppSwitchesRow, type SwitchTtsProvider } from './switches';
 import { COST_RANGE_DAYS, type CostRange } from './costs';
@@ -3712,6 +3713,8 @@ export interface ProfitResult {
   rows: ProfitRow[];
   byArtifact: ProfitArtifactRow[];
   topUsers: ProfitUserRow[];
+  /** AI cost per user (30 days; first 3 / 7 days after signup), for offer suggestions. */
+  costStats: UserCostStats;
   /** What's missing, so the page can say why a number is empty. */
   sources: { revenue: boolean; revenueRows: number; llm: boolean; voice: boolean };
 }
@@ -3869,10 +3872,53 @@ export async function getProfit(params: { period: Period }): Promise<ProfitResul
         [since],
       );
 
+      // Per-user AI cost, for offer pricing. Only users who cost anything count:
+      // everyone who onboards gets a letter, so a zero means not really a user.
+      const spendSql = `${hasLlm ? `select user_id, created_at, cost_usd::float8 as cost from public.llm_usage where user_id is not null and cost_usd is not null` : `select null::uuid as user_id, null::timestamptz as created_at, 0::float8 as cost where false`}
+           union all
+           ${hasVoice ? `select user_id, created_at, cost_usd::float8 from public.voice_usage where user_id is not null and cost_usd is not null` : `select null::uuid, null::timestamptz, 0::float8 where false`}`;
+      const [stats] = await query<Record<string, unknown>>(
+        `with spend as (${spendSql}),
+         last30 as (
+           select user_id, sum(cost) as c from spend
+            where created_at >= now() - interval '30 days' group by 1 having sum(cost) > 0
+         ),
+         firsts as (
+           select s.user_id,
+                  sum(s.cost) filter (where s.created_at < u.created_at + interval '3 days') as d3,
+                  sum(s.cost) filter (where s.created_at < u.created_at + interval '7 days') as d7,
+                  bool_and(u.created_at <= now() - interval '3 days') as full3,
+                  bool_and(u.created_at <= now() - interval '7 days') as full7
+             from spend s join auth.users u on u.id = s.user_id
+            group by 1
+         )
+         select (select count(*) from last30)::int as users,
+                (select avg(c) from last30)::float8 as avg,
+                (select percentile_cont(0.5) within group (order by c) from last30)::float8 as p50,
+                (select percentile_cont(0.9) within group (order by c) from last30)::float8 as p90,
+                (select max(c) from last30)::float8 as max,
+                (select avg(d3) from firsts where full3 and d3 > 0)::float8 as first3_avg,
+                (select percentile_cont(0.9) within group (order by d3) from firsts where full3 and d3 > 0)::float8 as first3_p90,
+                (select avg(d7) from firsts where full7 and d7 > 0)::float8 as first7_avg,
+                (select percentile_cont(0.9) within group (order by d7) from firsts where full7 and d7 > 0)::float8 as first7_p90`,
+      );
+      const costStats: UserCostStats = {
+        users: num(stats?.users),
+        avg: num(stats?.avg),
+        p50: num(stats?.p50),
+        p90: num(stats?.p90),
+        max: num(stats?.max),
+        first3Avg: num(stats?.first3_avg),
+        first3P90: num(stats?.first3_p90),
+        first7Avg: num(stats?.first7_avg),
+        first7P90: num(stats?.first7_p90),
+      };
+
       return {
         period: p,
         generatedAt: new Date().toISOString(),
         since,
+        costStats,
         rows,
         byArtifact: byArtifact.map((r) => ({
           artifact: String(r.artifact),
