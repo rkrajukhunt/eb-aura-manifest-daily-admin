@@ -18,6 +18,7 @@ import {
   getWebSupportMessages,
   getUser,
   getUserAiUsage,
+  getUserVoiceUsage,
   getUserData,
 } from './queries';
 import {
@@ -46,8 +47,12 @@ export type OverviewData = Awaited<ReturnType<typeof loadOverview>>;
 
 /** One user's page: the account, its lists (each paged on its own) and LLM usage. Null = no such user. */
 export async function loadUser(id: string, pages: UserDetailPages) {
-  const [user, ai] = await Promise.all([getUser(id, pages), getUserAiUsage(id)]);
-  return user ? { user, ai } : null;
+  const [user, ai, voice] = await Promise.all([
+    getUser(id, pages),
+    getUserAiUsage(id),
+    getUserVoiceUsage(id),
+  ]);
+  return user ? { user, ai, voice } : null;
 }
 export type UserPageData = NonNullable<Awaited<ReturnType<typeof loadUser>>>;
 

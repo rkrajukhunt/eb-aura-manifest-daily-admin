@@ -44,7 +44,7 @@ import {
   type UserDetailList,
   type UserDetailPages,
 } from '@/lib/params';
-import type { TimelineEvent, UserAiUsage } from '@/lib/queries';
+import type { TimelineEvent, UserAiUsage, UserVoiceUsage } from '@/lib/queries';
 import { ApiError } from '@/queries/fetch-json';
 import { userQuery } from '@/queries/user';
 
@@ -143,7 +143,7 @@ export function UserView({ id }: { id: string }) {
 }
 
 function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages }) {
-  const { user, ai } = data;
+  const { user, ai, voice } = data;
   const { profile, subscription, counts, timeZone } = user;
   const now = Date.parse(user.generatedAt);
   // Her most recently seen install: shown next to failed or stuck jobs (#30).
@@ -581,6 +581,8 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
         timeZone={timeZone}
         now={now}
       />
+
+      <VoiceUsageCard voice={voice} timeZone={timeZone} now={now} />
     </>
   );
 }
@@ -769,6 +771,123 @@ function AiUsageCard({
               data={ai.recent}
               getRowId={(call) => call.id}
               caption="Recent LLM calls"
+            />
+          )}
+        </>
+      )}
+    </SectionCard>
+  );
+}
+
+type VoiceCall = UserVoiceUsage['recent'][number];
+
+/**
+ * Her text-to-speech calls, from voice_usage: totals and the latest 20. The
+ * voice twin of the AI usage card: what was voiced, in which voice, the
+ * credits ElevenLabs billed and what that cost. Never the text or the audio.
+ */
+function VoiceUsageCard({
+  voice,
+  timeZone,
+  now,
+}: {
+  voice: UserVoiceUsage | null;
+  timeZone: string;
+  now: number;
+}) {
+  const columns: ColumnDef<VoiceCall>[] = [
+    {
+      id: 'when',
+      header: 'When',
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          <Time iso={row.original.at} timeZone={timeZone} now={now} />
+        </span>
+      ),
+      meta: { className: 'whitespace-nowrap' },
+    },
+    {
+      id: 'artifact',
+      header: 'For',
+      cell: ({ row }) => artifactLabel(row.original.artifact),
+    },
+    {
+      id: 'voice',
+      header: 'Voice',
+      cell: ({ row }) => (
+        <span className="grid">
+          <span>{row.original.voice_key ?? '—'}</span>
+          <SubLine className="font-mono">
+            {row.original.provider}
+            {row.original.fallback ? ' · fallback' : ''}
+          </SubLine>
+        </span>
+      ),
+    },
+    {
+      id: 'chars',
+      header: 'Characters / credits',
+      cell: ({ row }) =>
+        `${formatNumber(row.original.characters)} / ${row.original.credits === null ? '—' : formatNumber(row.original.credits)}`,
+      meta: { className: 'text-right tabular-nums whitespace-nowrap' },
+    },
+    {
+      id: 'cost',
+      header: 'Cost',
+      cell: ({ row }) => formatUsd(row.original.cost_usd),
+      meta: { className: 'text-right tabular-nums' },
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      cell: ({ row }) =>
+        row.original.status === 'ok' ? (
+          <Badge variant="secondary">ok</Badge>
+        ) : (
+          <Badge variant="destructive">{row.original.error_code ?? 'error'}</Badge>
+        ),
+    },
+  ];
+
+  const totals = (t: UserVoiceUsage['lifetime']) =>
+    `${formatNumber(t.calls)} calls · ${formatNumber(t.credits || t.characters)} credits · ${formatUsd(t.cost)}${t.failed ? ` · ${formatNumber(t.failed)} failed` : ''}`;
+
+  return (
+    <SectionCard
+      title="Voice usage"
+      description="Text-to-speech made for her · ElevenLabs credits at the plan price · latest 20"
+      action={
+        <Link href="/costs" className={cardLinkClass}>
+          All voice usage →
+        </Link>
+      }
+      flush
+    >
+      {!voice ? (
+        <div className="px-6 pb-6">
+          <EmptyState title="Not tracked on this database yet" />
+        </div>
+      ) : (
+        <>
+          <div className="px-6 pb-4">
+            <KeyValues
+              items={[
+                { label: 'Lifetime', value: totals(voice.lifetime) },
+                { label: 'Last 30 days', value: totals(voice.last30d) },
+              ]}
+            />
+          </div>
+          {voice.recent.length === 0 ? (
+            <div className="px-6 pb-6">
+              <EmptyState title="No voice calls yet" />
+            </div>
+          ) : (
+            <DataTable
+              plain
+              columns={columns}
+              data={voice.recent}
+              getRowId={(call) => call.id}
+              caption="Recent voice calls"
             />
           )}
         </>

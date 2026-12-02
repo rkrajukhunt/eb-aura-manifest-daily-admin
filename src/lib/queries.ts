@@ -22,6 +22,7 @@ import {
   type UserListParams,
 } from './params';
 import { PLAN_SQL, type PlanStatus } from './plan';
+import { PERIOD_COUNT, type Period, type ProfitRow } from './profit';
 import { describeChange, type AppSwitchesRow, type SwitchTtsProvider } from './switches';
 import { COST_RANGE_DAYS, type CostRange } from './costs';
 import { QUALITY_RANGE_DAYS, type QualityRange } from './quality';
@@ -2366,6 +2367,98 @@ export async function getUserAiUsage(id: string): Promise<UserAiUsage | null> {
   );
 }
 
+export interface UserVoiceCall {
+  id: string;
+  at: string;
+  artifact: string;
+  provider: string;
+  model: string | null;
+  voice_key: string | null;
+  characters: number;
+  credits: number | null;
+  audio_ms: number | null;
+  cost_usd: number | null;
+  latency_ms: number;
+  status: string;
+  error_code: string | null;
+  fallback: boolean;
+}
+
+export interface UserVoiceTotals {
+  calls: number;
+  failed: number;
+  characters: number;
+  credits: number;
+  cost: number;
+}
+
+export interface UserVoiceUsage {
+  lifetime: UserVoiceTotals;
+  last30d: UserVoiceTotals;
+  recent: UserVoiceCall[];
+}
+
+/**
+ * One user's text-to-speech calls (ElevenLabs, or OpenAI as a fallback) for
+ * the user page, the voice twin of getUserAiUsage. Null before voice_usage exists.
+ */
+export async function getUserVoiceUsage(id: string): Promise<UserVoiceUsage | null> {
+  if (!isUuid(id)) return null;
+  return cachedQuery(`user-voice:${id}`, () =>
+    readOnly(async (query) => {
+      if (!(await tableExists(query, 'public.voice_usage'))) return null;
+      const sums = `json_build_object('calls', count(*), 'failed', count(*) filter (where status = 'error'),
+                     'characters', coalesce(sum(characters), 0), 'credits', coalesce(sum(credits), 0),
+                     'cost', coalesce(sum(cost_usd), 0))`;
+      const [row] = await query<{
+        lifetime: Record<string, unknown>;
+        last30d: Record<string, unknown>;
+      }>(
+        `select
+           (select ${sums} from public.voice_usage where user_id = $1::uuid) as lifetime,
+           (select ${sums} from public.voice_usage
+             where user_id = $1::uuid and created_at >= now() - interval '30 days') as last30d`,
+        [id],
+      );
+      const totals = (t: Record<string, unknown> | undefined): UserVoiceTotals => ({
+        calls: num(t?.calls),
+        failed: num(t?.failed),
+        characters: num(t?.characters),
+        credits: num(t?.credits),
+        cost: num(t?.cost),
+      });
+      const recent = await query<Record<string, unknown>>(
+        `select id::text as id, created_at as at, artifact, provider, model, voice_key,
+                characters, credits, audio_ms, cost_usd::float8 as cost_usd, latency_ms,
+                status, error_code, coalesce(fallback, false) as fallback
+           from public.voice_usage where user_id = $1::uuid
+          order by created_at desc limit 20`,
+        [id],
+      );
+      return {
+        lifetime: totals(row?.lifetime),
+        last30d: totals(row?.last30d),
+        recent: recent.map((r) => ({
+          id: String(r.id),
+          at: toIso(String(r.at)),
+          artifact: String(r.artifact),
+          provider: String(r.provider),
+          model: (r.model as string | null) ?? null,
+          voice_key: (r.voice_key as string | null) ?? null,
+          characters: num(r.characters),
+          credits: numOrNull(r.credits),
+          audio_ms: numOrNull(r.audio_ms),
+          cost_usd: numOrNull(r.cost_usd),
+          latency_ms: num(r.latency_ms),
+          status: String(r.status),
+          error_code: (r.error_code as string | null) ?? null,
+          fallback: Boolean(r.fallback),
+        })),
+      };
+    }),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Subscriptions (#28, item 2)
 // ---------------------------------------------------------------------------
@@ -3232,6 +3325,8 @@ export interface VoiceBreakdownRow {
   key: string;
   calls: number;
   characters: number;
+  /** ElevenLabs credits billed (its billing unit); 0 where none were reported. */
+  credits: number;
   cost_usd: number;
   unpriced_calls: number;
   failed: number;
@@ -3267,6 +3362,8 @@ export interface CostsResult {
     totals: VoiceTotals;
     byArtifact: VoiceBreakdownRow[];
     byProvider: VoiceBreakdownRow[];
+    /** Which voice spoke: catalog key, `own`, or none recorded. */
+    byVoice: VoiceBreakdownRow[];
     daily: VoiceDay[];
   } | null;
   /** Null when this role can't read storage. */
@@ -3287,6 +3384,7 @@ export async function getCosts(params: { range: CostRange }): Promise<CostsResul
         const breakdown = (column: string) => `
           select ${column} as key, count(*)::int as calls,
                  coalesce(sum(v.characters), 0)::int as characters,
+                 coalesce(sum(v.credits), 0)::int as credits,
                  coalesce(sum(v.cost_usd), 0)::float as cost_usd,
                  count(*) filter (where v.status = 'ok' and v.cost_usd is null)::int as unpriced_calls,
                  count(*) filter (where v.status = 'error')::int as failed
@@ -3308,6 +3406,10 @@ export async function getCosts(params: { range: CostRange }): Promise<CostsResul
         );
         const byArtifact = await query<VoiceBreakdownRow>(breakdown('v.artifact'), [since]);
         const byProvider = await query<VoiceBreakdownRow>(breakdown('v.provider'), [since]);
+        const byVoice = await query<VoiceBreakdownRow>(
+          breakdown("coalesce(v.voice_key, 'unknown')"),
+          [since],
+        );
         const daily = await query<VoiceDay>(
           `select to_char((v.created_at at time zone 'UTC')::date, 'YYYY-MM-DD') as day,
                   coalesce(sum(v.characters), 0)::int as characters,
@@ -3330,6 +3432,7 @@ export async function getCosts(params: { range: CostRange }): Promise<CostsResul
           },
           byArtifact,
           byProvider,
+          byVoice,
           daily,
         };
       }
@@ -3574,6 +3677,219 @@ export async function getStoreRating(params: { range: RatingRange }): Promise<Ra
         platforms,
         days,
         lastEventAt: toIso(last?.last_at ?? null),
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Profit (2026-12-02): revenue against AI cost, by week / month / quarter / year
+// ---------------------------------------------------------------------------
+
+export interface ProfitArtifactRow {
+  artifact: string;
+  /** Finished generations of this kind in the window. */
+  made: number;
+  llmCost: number;
+  voiceCost: number;
+}
+
+export interface ProfitUserRow {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  plan: PlanStatus;
+  llmCost: number;
+  voiceCost: number;
+  moments: number;
+}
+
+export interface ProfitResult {
+  period: Period;
+  generatedAt: string;
+  /** Oldest period start shown (the window), YYYY-MM-DD. */
+  since: string;
+  rows: ProfitRow[];
+  byArtifact: ProfitArtifactRow[];
+  topUsers: ProfitUserRow[];
+  /** What's missing, so the page can say why a number is empty. */
+  sources: { revenue: boolean; revenueRows: number; llm: boolean; voice: boolean };
+}
+
+const PERIOD_STEP: Record<Period, string> = {
+  week: '1 week',
+  month: '1 month',
+  quarter: '3 months',
+  year: '1 year',
+};
+
+export async function getProfit(params: { period: Period }): Promise<ProfitResult> {
+  return cachedQuery(`profit:${params.period}`, () =>
+    readOnly(async (query) => {
+      const p = params.period;
+      const count = PERIOD_COUNT[p];
+      const step = PERIOD_STEP[p];
+      // Period starts, oldest first, UTC.
+      const starts = await query<{ start: string }>(
+        `select to_char(g::date, 'YYYY-MM-DD') as start
+           from generate_series(
+             date_trunc('${p}', (now() at time zone 'UTC')) - ($1::int * interval '${step}'),
+             date_trunc('${p}', (now() at time zone 'UTC')),
+             interval '${step}') g
+          order by g`,
+        [count - 1],
+      );
+      const since = starts[0]?.start ?? new Date().toISOString().slice(0, 10);
+      const bucket = (col: string) =>
+        `to_char(date_trunc('${p}', (${col} at time zone 'UTC'))::date, 'YYYY-MM-DD')`;
+
+      const [hasRevenue, hasLlm, hasVoice] = await Promise.all([
+        tableExists(query, 'public.revenuecat_metrics_daily'),
+        tableExists(query, 'public.llm_usage'),
+        tableExists(query, 'public.voice_usage'),
+      ]);
+
+      type Bucketed = Record<string, Record<string, number | null>>;
+      const into = (rows: Record<string, unknown>[]): Bucketed =>
+        Object.fromEntries(
+          rows.map((r) => [
+            String(r.start),
+            Object.fromEntries(
+              Object.entries(r)
+                .filter(([k]) => k !== 'start')
+                .map(([k, v]) => [k, v === null ? null : num(v)]),
+            ),
+          ]),
+        );
+
+      let revenueRows = 0;
+      let revenue: Bucketed = {};
+      if (hasRevenue) {
+        const rows = await query<Record<string, unknown>>(
+          `select to_char(date_trunc('${p}', r.date::timestamp)::date, 'YYYY-MM-DD') as start,
+                  coalesce(sum(r.revenue_usd), 0)::float8 as revenue,
+                  coalesce(sum(r.new_trials), 0)::int as new_trials,
+                  coalesce(sum(r.new_paid), 0)::int as new_paid,
+                  (array_agg(r.active_subscriptions order by r.date desc))[1] as paying,
+                  count(*)::int as days
+             from public.revenuecat_metrics_daily r
+            where r.date >= $1::date
+            group by 1`,
+          [since],
+        );
+        revenueRows = rows.reduce((t, r) => t + num(r.days), 0);
+        revenue = into(rows);
+      }
+      const llm: Bucketed = hasLlm
+        ? into(
+            await query(
+              `select ${bucket('u.created_at')} as start, coalesce(sum(u.cost_usd), 0)::float8 as cost
+                 from public.llm_usage u where u.created_at >= $1::date group by 1`,
+              [since],
+            ),
+          )
+        : {};
+      const voice: Bucketed = hasVoice
+        ? into(
+            await query(
+              `select ${bucket('v.created_at')} as start, coalesce(sum(v.cost_usd), 0)::float8 as cost
+                 from public.voice_usage v where v.created_at >= $1::date group by 1`,
+              [since],
+            ),
+          )
+        : {};
+      const usage = into(
+        await query(
+          `select ${bucket('j.created_at')} as start,
+                  count(*) filter (where j.status = 'succeeded' and j.artifact::text not like 'affirmation%')::int as moments,
+                  count(distinct j.user_id)::int as active_users
+             from public.generation_jobs j where j.created_at >= $1::date group by 1`,
+          [since],
+        ),
+      );
+      const signups = into(
+        await query(
+          `select ${bucket('u.created_at')} as start, count(*)::int as signups
+             from auth.users u where u.created_at >= $1::date group by 1`,
+          [since],
+        ),
+      );
+
+      const rows: ProfitRow[] = starts.map(({ start }) => ({
+        start,
+        revenue: revenue[start]?.revenue ?? 0,
+        newTrials: revenue[start]?.new_trials ?? 0,
+        newPaid: revenue[start]?.new_paid ?? 0,
+        paying: revenue[start]?.paying ?? null,
+        llmCost: llm[start]?.cost ?? 0,
+        voiceCost: voice[start]?.cost ?? 0,
+        moments: usage[start]?.moments ?? 0,
+        activeUsers: usage[start]?.active_users ?? 0,
+        signups: signups[start]?.signups ?? 0,
+      }));
+
+      const byArtifact = await query<Record<string, unknown>>(
+        `with made as (
+           select artifact::text as artifact, count(*)::int as made from public.generation_jobs
+            where status = 'succeeded' and created_at >= $1::date group by 1
+         ),
+         llm as (${hasLlm ? `select artifact::text as artifact, sum(cost_usd)::float8 as cost from public.llm_usage where created_at >= $1::date group by 1` : `select null::text as artifact, 0::float8 as cost where false`}),
+         voice as (${hasVoice ? `select artifact::text as artifact, sum(cost_usd)::float8 as cost from public.voice_usage where created_at >= $1::date group by 1` : `select null::text as artifact, 0::float8 as cost where false`})
+         select k.artifact, coalesce(m.made, 0) as made,
+                coalesce(l.cost, 0) as llm_cost, coalesce(v.cost, 0) as voice_cost
+           from (select artifact from made union select artifact from llm union select artifact from voice) k
+           left join made m using (artifact)
+           left join llm l using (artifact)
+           left join voice v using (artifact)
+          order by coalesce(l.cost, 0) + coalesce(v.cost, 0) desc`,
+        [since],
+      );
+
+      const topUsers = await query<Record<string, unknown>>(
+        `with spend as (
+           ${hasLlm ? `select user_id, cost_usd::float8 as llm, 0::float8 as voice from public.llm_usage where created_at >= $1::date and user_id is not null` : `select null::uuid as user_id, 0::float8 as llm, 0::float8 as voice where false`}
+           union all
+           ${hasVoice ? `select user_id, 0::float8, cost_usd::float8 from public.voice_usage where created_at >= $1::date and user_id is not null` : `select null::uuid, 0::float8, 0::float8 where false`}
+         ),
+         per_user as (
+           select user_id, coalesce(sum(llm), 0) as llm, coalesce(sum(voice), 0) as voice
+             from spend group by 1
+         )
+         select pu.user_id::text as user_id, u.email::text as email, p.name, ${PLAN_SQL} as plan,
+                pu.llm, pu.voice,
+                (select count(*) from public.generation_jobs j
+                  where j.user_id = pu.user_id and j.status = 'succeeded'
+                    and j.artifact::text not like 'affirmation%' and j.created_at >= $1::date)::int as moments
+           from per_user pu
+           left join auth.users u on u.id = pu.user_id
+           left join public.profiles p on p.user_id = pu.user_id
+           left join public.subscription_state s on s.user_id = pu.user_id
+          order by pu.llm + pu.voice desc
+          limit 15`,
+        [since],
+      );
+
+      return {
+        period: p,
+        generatedAt: new Date().toISOString(),
+        since,
+        rows,
+        byArtifact: byArtifact.map((r) => ({
+          artifact: String(r.artifact),
+          made: num(r.made),
+          llmCost: num(r.llm_cost),
+          voiceCost: num(r.voice_cost),
+        })),
+        topUsers: topUsers.map((r) => ({
+          user_id: String(r.user_id),
+          email: (r.email as string | null) ?? null,
+          name: (r.name as string | null) ?? null,
+          plan: r.plan as PlanStatus,
+          llmCost: num(r.llm),
+          voiceCost: num(r.voice),
+          moments: num(r.moments),
+        })),
+        sources: { revenue: hasRevenue, revenueRows, llm: hasLlm, voice: hasVoice },
       };
     }),
   );

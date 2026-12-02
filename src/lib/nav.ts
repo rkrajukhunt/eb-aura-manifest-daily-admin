@@ -1,5 +1,6 @@
 import {
   Activity,
+  ChartNoAxesCombined,
   AudioLines,
   Music,
   BadgeCheck,
@@ -48,6 +49,7 @@ export const NAV: { label: string; links: NavLink[] }[] = [
       { href: '/quality', label: 'Quality', icon: BadgeCheck },
       { href: '/ratings', label: 'Store rating', icon: Star },
       { href: '/costs', label: 'Voice & storage', icon: Mic },
+      { href: '/profit', label: 'Profit', icon: ChartNoAxesCombined },
       { href: '/ads', label: 'Ads', icon: Megaphone },
     ],
   },

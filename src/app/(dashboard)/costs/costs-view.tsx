@@ -74,6 +74,12 @@ function breakdownColumns(
       meta: num,
     },
     {
+      id: 'credits',
+      header: 'Credits',
+      cell: ({ row }) => (row.original.credits > 0 ? formatNumber(row.original.credits) : '—'),
+      meta: num,
+    },
+    {
       id: 'cost',
       header: 'Cost',
       cell: ({ row }) => (
@@ -99,6 +105,13 @@ const KIND_COLUMNS = breakdownColumns('Kind', (key) =>
   key === 'voice_repair' ? 'Voice repair (silent audio re-voiced)' : artifactLabel(key),
 );
 const PROVIDER_COLUMNS = breakdownColumns('Provider', providerLabel);
+const VOICE_COLUMNS = breakdownColumns('Voice', (key) =>
+  key === 'own'
+    ? 'Her own voice'
+    : key === 'unknown'
+      ? 'Not recorded'
+      : key[0]!.toUpperCase() + key.slice(1),
+);
 
 export function CostsView() {
   const { params, update } = useListParams(KEYS, parseCostParams);
@@ -259,6 +272,25 @@ function Costs({ data, range }: { data: CostsResult; range: CostRange }) {
               )}
             </SectionCard>
           </div>
+          <SectionCard
+            title="By voice"
+            description="Which voice spoke, so a costly or failing voice stands out"
+            flush
+          >
+            {voice.byVoice.length === 0 ? (
+              <div className="px-6 pb-6">
+                <EmptyState title="Nothing voiced in this range" />
+              </div>
+            ) : (
+              <DataTable
+                plain
+                columns={VOICE_COLUMNS}
+                data={voice.byVoice}
+                getRowId={(r) => r.key}
+                caption="Voice by voice"
+              />
+            )}
+          </SectionCard>
         </>
       )}
 
