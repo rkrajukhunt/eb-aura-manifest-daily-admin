@@ -25,6 +25,7 @@ import { PLAN_SQL, type PlanStatus } from './plan';
 import { describeChange, type AppSwitchesRow, type SwitchTtsProvider } from './switches';
 import { COST_RANGE_DAYS, type CostRange } from './costs';
 import { QUALITY_RANGE_DAYS, type QualityRange } from './quality';
+import { RATING_RANGE_DAYS, type RatingRange } from './ratings';
 import {
   LOW_FEELINGS,
   STRUGGLE_RANGE_DAYS,
@@ -3459,5 +3460,121 @@ export async function getAppSwitches(options?: {
         };
       }),
     options?.fresh ? { fresh: true } : undefined,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Store rating: the rating ask per arm of the review-prompt-timing A/B test
+// ---------------------------------------------------------------------------
+
+export interface RatingArmRow {
+  variant: string;
+  /** People with at least one counted moment (finished, or left after 15+ s). */
+  counted_people: number;
+  counted_moments: number;
+  counted_left: number;
+  /** OS rating sheets requested. */
+  prompts: number;
+  prompted_people: number;
+  prompts_after_leaving: number;
+  /** Average counted-moment number at the ask (1 for `first`, 2+ for `control`). */
+  avg_moment_at_ask: number | null;
+  /** "Rate Aura" taps in Settings. */
+  store_opened: number;
+}
+
+export interface RatingPlatformRow {
+  variant: string;
+  platform: string;
+  counted_people: number;
+  prompts: number;
+}
+
+export interface RatingDayRow {
+  day: string;
+  variant: string;
+  counted_moments: number;
+  prompts: number;
+}
+
+export interface RatingResult {
+  generatedAt: string;
+  /** False until migration 20261202010000_review_prompt_events has run. */
+  available: boolean;
+  arms: RatingArmRow[];
+  platforms: RatingPlatformRow[];
+  days: RatingDayRow[];
+  lastEventAt: string | null;
+}
+
+export async function getStoreRating(params: { range: RatingRange }): Promise<RatingResult> {
+  return cachedQuery(`ratings:${params.range}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const generatedAt = new Date().toISOString();
+      if (!(await tableExists(query, 'public.review_prompt_events'))) {
+        return {
+          generatedAt,
+          available: false,
+          arms: [],
+          platforms: [],
+          days: [],
+          lastEventAt: null,
+        };
+      }
+      const since = hoursAgo(RATING_RANGE_DAYS[params.range] * 24);
+
+      const arms = await query<RatingArmRow>(
+        `select e.variant,
+                count(distinct e.user_id) filter (where e.event = 'moment_counted')::int as counted_people,
+                count(*) filter (where e.event = 'moment_counted')::int as counted_moments,
+                count(*) filter (where e.event = 'moment_counted' and e.trigger = 'left')::int as counted_left,
+                count(*) filter (where e.event = 'prompt_requested')::int as prompts,
+                count(distinct e.user_id) filter (where e.event = 'prompt_requested')::int as prompted_people,
+                count(*) filter (where e.event = 'prompt_requested' and e.trigger = 'left')::int as prompts_after_leaving,
+                round(avg(e.moment_number) filter (where e.event = 'prompt_requested'), 2)::float8 as avg_moment_at_ask,
+                count(*) filter (where e.event = 'store_opened')::int as store_opened
+           from public.review_prompt_events e
+          where e.created_at >= $1::timestamptz
+          group by e.variant
+          order by e.variant`,
+        [since],
+      );
+
+      const platforms = await query<RatingPlatformRow>(
+        `select e.variant, e.platform,
+                count(distinct e.user_id) filter (where e.event = 'moment_counted')::int as counted_people,
+                count(*) filter (where e.event = 'prompt_requested')::int as prompts
+           from public.review_prompt_events e
+          where e.created_at >= $1::timestamptz
+          group by e.variant, e.platform
+          order by e.variant, e.platform`,
+        [since],
+      );
+
+      const days = await query<RatingDayRow>(
+        `select to_char((e.created_at at time zone $2::text)::date, 'YYYY-MM-DD') as day,
+                e.variant,
+                count(*) filter (where e.event = 'moment_counted')::int as counted_moments,
+                count(*) filter (where e.event = 'prompt_requested')::int as prompts
+           from public.review_prompt_events e
+          where e.created_at >= $1::timestamptz
+          group by 1, 2
+          order by 1 desc, 2`,
+        [since, timeZone],
+      );
+
+      const [last] = await query<{ last_at: string | null }>(
+        `select max(e.created_at) as last_at from public.review_prompt_events e`,
+      );
+
+      return {
+        generatedAt,
+        available: true,
+        arms,
+        platforms,
+        days,
+        lastEventAt: toIso(last?.last_at ?? null),
+      };
+    }),
   );
 }
