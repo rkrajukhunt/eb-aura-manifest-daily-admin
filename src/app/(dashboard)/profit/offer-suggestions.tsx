@@ -24,6 +24,13 @@ import { cn } from '@/lib/utils';
 
 const num = { className: 'text-right tabular-nums whitespace-nowrap' };
 
+/** Like formatShare, but a small share keeps its decimals: 0.25%, not 0%. */
+function fineShare(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—';
+  const pct = value * 100;
+  return pct >= 10 ? `${Math.round(pct)}%` : `${pct.toPrecision(2)}%`;
+}
+
 const COLUMNS: ColumnDef<PlanSuggestion>[] = [
   {
     id: 'plan',
@@ -158,8 +165,8 @@ export function OfferSuggestions({ stats }: { stats: UserCostStats }) {
             <p className="mt-4 text-sm text-muted-foreground">
               A free trial costs about {formatMoney(trial3.cost)} for 3 days or{' '}
               {formatMoney(trial7.cost)} for 7. Annual pays that back if{' '}
-              {formatShare(trial7.breakEvenConversion)} of 7-day trials convert (
-              {formatShare(trial3.breakEvenConversion)} for 3 days). Days counted from signup, only
+              {fineShare(trial7.breakEvenConversion)} of 7-day trials convert (
+              {fineShare(trial3.breakEvenConversion)} for 3 days). Days counted from signup, only
               users at least that old.
             </p>
           </SectionCard>
