@@ -174,3 +174,14 @@ export function listBeds(): Promise<{ beds: AdminBed[] }> {
 export function updateBed(key: string, patch: Record<string, unknown>): Promise<AdminBed> {
   return call('PATCH', `ambient-beds/${encodeURIComponent(key)}`, patch);
 }
+
+/** What a "Sync now" wrote: rows per source, or null when that sync was already running. */
+export interface AdsSyncResult {
+  metaRows: number | null;
+  revenueCatRows: number | null;
+}
+
+/** Pulls Meta Insights (28 days) and RevenueCat metrics (35 days) now (Ads page). */
+export function syncAds(): Promise<AdsSyncResult> {
+  return call('POST', 'ads/sync');
+}

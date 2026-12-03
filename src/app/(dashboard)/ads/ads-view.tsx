@@ -31,6 +31,8 @@ import { formatNumber } from '@/lib/format';
 import type { AdsPageData } from '@/lib/loaders';
 import { adsQuery } from '@/queries/ads';
 
+import { SyncAdsButton } from './sync-button';
+
 const KEYS = ['range', 'from', 'to'] as const;
 const RANGE_LABELS: Record<AdsRangeKey, string> = {
   '7d': 'Last 7 days',
@@ -145,6 +147,7 @@ export function AdsView() {
     <PageBody>
       <PageHeader
         title="Ads"
+        actions={<SyncAdsButton />}
         description={
           <>
             {range.from} → {range.to} (UTC)
