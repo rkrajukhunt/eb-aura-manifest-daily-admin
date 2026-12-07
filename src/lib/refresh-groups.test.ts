@@ -6,7 +6,15 @@ import { groupsFor, REFRESH_GROUPS } from './refresh-groups.ts';
 
 describe('groupsFor', () => {
   it('maps page query names to the cache groups behind them', () => {
-    assert.deepEqual(groupsFor(['overview']), ['overview', 'device-breakdown', 'ai-cost-summary']);
+    assert.deepEqual(groupsFor(['overview']), [
+      'overview',
+      'device-breakdown',
+      'ai-cost-summary',
+      'install-sources',
+      'install-countries',
+      'user-sources',
+      'link-clicks',
+    ]);
     assert.deepEqual(groupsFor(['support', 'users']), ['support', 'web-support', 'users']);
   });
 

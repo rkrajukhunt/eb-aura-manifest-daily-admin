@@ -5,7 +5,15 @@
  * other page keeps serving its cached data.
  */
 export const REFRESH_GROUPS = {
-  overview: ['overview', 'device-breakdown', 'ai-cost-summary'],
+  overview: [
+    'overview',
+    'device-breakdown',
+    'ai-cost-summary',
+    'install-sources',
+    'install-countries',
+    'user-sources',
+    'link-clicks',
+  ],
   activity: ['feed'],
   users: ['users'],
   user: ['user', 'user-ai', 'user-voice'],
