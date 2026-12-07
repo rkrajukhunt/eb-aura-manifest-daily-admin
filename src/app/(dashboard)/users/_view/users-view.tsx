@@ -20,17 +20,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { unlessDefault, useListParams } from '@/hooks/use-list-params';
 import { appVersionLabel, DEVICE_PLATFORMS, PLATFORM_LABELS, platformLabel } from '@/lib/devices';
 import { formatDate, formatNumber } from '@/lib/format';
-import {
-  INSTALL_APP_LABELS,
-  INSTALL_APPS,
-  INSTALL_CHANNEL_DESCRIPTIONS,
-  INSTALL_CHANNEL_LABELS,
-  INSTALL_CHANNELS,
-  installSourceLabel,
-  isInstallApp,
-  isInstallChannel,
-  noInstallSourceReason,
-} from '@/lib/install-source';
 import { COUNTRY_CODES, countryFlag, countryName, installLocation } from '@/lib/location';
 import {
   ACTIVE_WINDOW_LABELS,
@@ -53,8 +42,6 @@ const KEYS = [
   'onboarding',
   'platform',
   'below',
-  'source',
-  'app',
   'country',
   'from',
   'sort',
@@ -76,8 +63,6 @@ const FILTER_KEYS = [
   'onboarding',
   'platform',
   'below',
-  'source',
-  'app',
   'country',
   'from',
 ] as const;
@@ -101,7 +86,6 @@ const QUICK_FILTERS: { label: string; changes: Partial<Record<Key, string | null
   { label: 'Onboarding incomplete', changes: { onboarding: 'incomplete' } },
   { label: 'iOS', changes: { platform: 'ios' } },
   { label: 'Android', changes: { platform: 'android' } },
-  { label: 'From Meta ads', changes: { source: 'meta' } },
   { label: 'Facebook', changes: { from: 'facebook' } },
   { label: 'Instagram', changes: { from: 'instagram' } },
   { label: 'TikTok', changes: { from: 'tiktok' } },
@@ -133,8 +117,6 @@ function isFiltered(params: UserListParams): boolean {
     params.plan !== 'all' ||
     params.onboarding !== 'all' ||
     params.platform !== 'all' ||
-    params.source !== 'all' ||
-    params.app !== 'all' ||
     params.country !== 'all' ||
     params.from !== 'all' ||
     params.appBelow,
@@ -235,29 +217,6 @@ export function UsersView() {
               { value: 'none' as const, label: 'Unknown' },
             ]}
             onChange={(value) => update({ from: unlessDefault(value, 'all') })}
-          />
-          <FilterSelect
-            label="Install source"
-            value={params.source}
-            options={[
-              { value: 'all' as const, label: 'Any source' },
-              ...INSTALL_CHANNELS.map((channel) => ({
-                value: channel,
-                label: INSTALL_CHANNEL_LABELS[channel],
-              })),
-              { value: 'none' as const, label: 'Not recorded (incl. iOS)' },
-            ]}
-            onChange={(value) => update({ source: unlessDefault(value, 'all') })}
-          />
-          <FilterSelect
-            label="App"
-            value={params.app}
-            options={[
-              { value: 'all' as const, label: 'Any app' },
-              ...INSTALL_APPS.map((app) => ({ value: app, label: INSTALL_APP_LABELS[app] })),
-              { value: 'none' as const, label: 'Not recorded (incl. iOS)' },
-            ]}
-            onChange={(value) => update({ app: unlessDefault(value, 'all') })}
           />
           <FilterSelect
             label="Country"
@@ -471,41 +430,6 @@ function columns(list: UserList): ColumnDef<Row>[] {
                 {user.install_detail}
               </span>
             ) : null}
-          </span>
-        );
-      },
-      meta: { className: 'whitespace-nowrap' },
-    },
-    {
-      id: 'install_source',
-      header: 'Install source',
-      enableSorting: false,
-      cell: ({ row }) => {
-        const user = row.original;
-        if (!isInstallChannel(user.install_channel)) {
-          return (
-            <span
-              className="text-muted-foreground"
-              title={noInstallSourceReason(user.device_platform)}
-            >
-              {installSourceLabel(user.install_channel, user.device_platform)}
-            </span>
-          );
-        }
-        const sub = [INSTALL_CHANNEL_LABELS[user.install_channel], user.install_detail]
-          .filter(Boolean)
-          .join(' · ');
-        return (
-          <span
-            className="grid leading-tight"
-            title={INSTALL_CHANNEL_DESCRIPTIONS[user.install_channel]}
-          >
-            <span className="font-medium">
-              {isInstallApp(user.install_app)
-                ? INSTALL_APP_LABELS[user.install_app]
-                : INSTALL_CHANNEL_LABELS[user.install_channel]}
-            </span>
-            <span className="max-w-56 truncate text-xs text-muted-foreground">{sub}</span>
           </span>
         );
       },

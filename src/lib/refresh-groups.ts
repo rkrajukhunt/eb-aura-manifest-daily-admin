@@ -9,7 +9,6 @@ export const REFRESH_GROUPS = {
     'overview',
     'device-breakdown',
     'ai-cost-summary',
-    'install-sources',
     'install-countries',
     'user-sources',
     'link-clicks',

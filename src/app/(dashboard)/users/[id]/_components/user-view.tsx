@@ -37,17 +37,6 @@ import {
   formatNumber,
   formatPercent,
 } from '@/lib/format';
-import {
-  adInteractionLabel,
-  INSTALL_APP_LABELS,
-  INSTALL_CHANNEL_DESCRIPTIONS,
-  INSTALL_CHANNEL_LABELS,
-  installSourceLabel,
-  isInstallApp,
-  isInstallChannel,
-  metaAppLabel,
-  noInstallSourceReason,
-} from '@/lib/install-source';
 import { countryFlag, installLocation } from '@/lib/location';
 import { USER_SOURCE_LABELS, userSource } from '@/lib/user-source';
 import type { UserPageData } from '@/lib/loaders';
@@ -404,11 +393,10 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
             />
           </SectionCard>
 
-          <InstallSourceCard
+          <SourceCard
             installSource={user.installSource}
             platform={latestDevice?.platform ?? null}
             installTimezone={user.profile.install_timezone}
-            timeZone={timeZone}
           />
 
           <SectionCard title="Notifications">
@@ -607,28 +595,21 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
   );
 }
 
-/**
- * Where she installed from (#45): the channel, then the Meta campaign or the
- * Play referrer's utm fields. Android only; iOS says why there is nothing.
- */
-function InstallSourceCard({
+/** Where she came from (user-source.ts) and the country she installed in (location.ts). */
+function SourceCard({
   installSource,
   platform,
   installTimezone,
-  timeZone,
 }: {
   installSource: User['installSource'];
   platform: string | null;
   installTimezone: string | null;
-  timeZone: string;
 }) {
-  const row = installSource.row;
-  const channel = row && isInstallChannel(row.channel) ? row.channel : null;
   const location = installLocation(installTimezone);
   return (
     <SectionCard
-      title="Install source"
-      description="Where she installed the app from, as the app reported it once after sign-in (Android only), and the country her phone was in"
+      title="Source"
+      description="Where she came from (the Meta ad or /go/ link she installed through, Android only) and the country her phone was in"
     >
       <div className="grid gap-4">
         <KeyValues
@@ -663,79 +644,6 @@ function InstallSourceCard({
             },
           ]}
         />
-        {!installSource.tracked ? (
-          <EmptyState title="Not tracked on this database yet">
-            The meta_ads_measurement migration (#45) hasn&apos;t been applied.
-          </EmptyState>
-        ) : !row || !channel ? (
-          <EmptyState title={installSourceLabel(null, platform)}>
-            {noInstallSourceReason(platform)}
-          </EmptyState>
-        ) : (
-          <KeyValues
-            items={[
-              {
-                label: 'App',
-                value: isInstallApp(row.app) ? (
-                  <span className="font-medium">{INSTALL_APP_LABELS[row.app]}</span>
-                ) : null,
-              },
-              {
-                label: 'Source',
-                value: (
-                  <span className="grid gap-0.5">
-                    <span>{INSTALL_CHANNEL_LABELS[channel]}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {INSTALL_CHANNEL_DESCRIPTIONS[channel]}
-                    </span>
-                  </span>
-                ),
-              },
-              ...(row.source === 'meta'
-                ? [
-                    { label: 'Meta app', value: metaAppLabel(row.meta_source_app) },
-                    { label: 'Ad interaction', value: adInteractionLabel(row.is_click_through) },
-                    {
-                      label: 'Campaign',
-                      value: row.campaign_name ?? row.campaign_id,
-                    },
-                    { label: 'Ad set', value: row.adgroup_name ?? row.adgroup_id },
-                    {
-                      label: 'Ad id',
-                      value: row.ad_id ? (
-                        <span className="font-mono text-xs break-all">{row.ad_id}</span>
-                      ) : null,
-                    },
-                    { label: 'Objective', value: row.objective },
-                    {
-                      label: 'Ad touched',
-                      value: row.touch_at ? formatDateTime(row.touch_at, timeZone) : null,
-                    },
-                  ]
-                : []),
-              ...(Object.keys(row.utm ?? {}).length
-                ? [
-                    {
-                      label: 'Play referrer',
-                      value: (
-                        <span className="grid gap-0.5">
-                          {Object.entries(row.utm).map(([key, value]) => (
-                            <span key={key} className="font-mono text-xs break-all">
-                              {key}={value}
-                            </span>
-                          ))}
-                        </span>
-                      ),
-                    },
-                  ]
-                : []),
-              {
-                label: 'Recorded',
-                value: row.created_at ? formatDateTime(row.created_at, timeZone) : null,
-              },
-            ]}
-          />
-        )}
       </div>
     </SectionCard>
   );

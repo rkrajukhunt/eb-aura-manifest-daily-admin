@@ -643,10 +643,6 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
     if (params.platform === 'none') conditions.push('r.device_platform is null');
     else if (params.platform !== 'all')
       conditions.push(`r.device_platform = ${bind(params.platform)}`);
-    if (params.source === 'none') conditions.push('r.install_channel is null');
-    else if (params.source !== 'all') conditions.push(`r.install_channel = ${bind(params.source)}`);
-    if (params.app === 'none') conditions.push('r.install_app is null');
-    else if (params.app !== 'all') conditions.push(`r.install_app = ${bind(params.app)}`);
     if (params.from === 'none') conditions.push('r.user_source is null');
     else if (params.from !== 'all') conditions.push(`r.user_source = ${bind(params.from)}`);
     if (params.country === 'none')
@@ -1410,56 +1406,10 @@ export async function getDeviceBreakdown(): Promise<DeviceBreakdown | null> {
 }
 
 // ---------------------------------------------------------------------------
-// Install sources (#45)
+// Where users came from (#45, /go/ links)
 // ---------------------------------------------------------------------------
 
-export interface InstallSourceRow {
-  /** An `InstallChannel`, or null for accounts with nothing recorded. */
-  channel: string | null;
-  /** An `InstallApp` (facebook, instagram, tiktok, …), or null with nothing recorded. */
-  app: string | null;
-  users: number;
-  /** Of those, accounts created in the last 30 days. */
-  recent: number;
-}
-
-export interface InstallSources {
-  total: number;
-  recentDays: number;
-  /** One row per channel and app. */
-  rows: InstallSourceRow[];
-}
-
 const INSTALL_SOURCE_RECENT_DAYS = 30;
-
-/**
- * Accounts by where they installed from, all time and signed up in the last
- * 30 days. Null when `user_attribution` has not reached this database.
- */
-export async function getInstallSources(): Promise<InstallSources | null> {
-  return cachedQuery('install-sources', () =>
-    readOnly(async (query) => {
-      if (!(await tableExists(query, 'public.user_attribution'))) return null;
-      const rows = await query<InstallSourceRow>(
-        `select c.channel, c.app, count(*)::int as users,
-                count(*) filter (where c.created_at >= now() - make_interval(days => $1::int))::int as recent
-           from (
-             select ${installChannelSql('ua')} as channel, ${installAppSql('ua')} as app, u.created_at
-               from auth.users u
-               left join public.user_attribution ua on ua.user_id = u.id
-           ) c
-          group by c.channel, c.app
-          order by (c.channel is null), users desc`,
-        [INSTALL_SOURCE_RECENT_DAYS],
-      );
-      return {
-        total: rows.reduce((sum, row) => sum + row.users, 0),
-        recentDays: INSTALL_SOURCE_RECENT_DAYS,
-        rows,
-      };
-    }),
-  );
-}
 
 export interface UserSourceRow {
   /** A `UserSource`; null = unknown. */

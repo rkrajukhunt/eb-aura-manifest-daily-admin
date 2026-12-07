@@ -20,13 +20,6 @@ import { actionInfo } from '@/lib/activity';
 import { formatUsd } from '@/lib/ai-usage';
 import { platformLabel } from '@/lib/devices';
 import { formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
-import {
-  INSTALL_APP_LABELS,
-  INSTALL_CHANNEL_DESCRIPTIONS,
-  INSTALL_CHANNEL_LABELS,
-  isInstallApp,
-  isInstallChannel,
-} from '@/lib/install-source';
 import type { OverviewData } from '@/lib/loaders';
 import { countryFlag, countryName } from '@/lib/location';
 import { isUserSource, USER_SOURCE_LABELS } from '@/lib/user-source';
@@ -111,8 +104,7 @@ function OverviewSkeleton() {
 }
 
 function Overview({ data }: { data: OverviewData }) {
-  const { overview, devices, aiCost, installSources, installCountries, userSources, linkClicks } =
-    data;
+  const { overview, devices, aiCost, installCountries, userSources, linkClicks } = data;
   const { totals, timeZone, recentUsers } = overview;
   const now = Date.parse(overview.generatedAt);
 
@@ -408,7 +400,6 @@ function Overview({ data }: { data: OverviewData }) {
       <DevicesCard devices={devices} />
       <UserSourcesCard sources={userSources} />
       <LinkClicksCard clicks={linkClicks} />
-      <InstallSourcesCard sources={installSources} />
       <InstallCountriesCard countries={installCountries} />
 
       <p className="text-xs text-muted-foreground">
@@ -479,129 +470,6 @@ function DevicesCard({ devices }: { devices: OverviewData['devices'] }) {
               }))}
             />
           </div>
-        </div>
-      )}
-    </SectionCard>
-  );
-}
-
-type InstallSourceRows = NonNullable<OverviewData['installSources']>['rows'];
-
-/** Sums the (channel, app) rows by one of the two, biggest first, "Not recorded" last. */
-function sumBy(
-  rows: InstallSourceRows,
-  key: 'channel' | 'app',
-  pick: 'users' | 'recent',
-): { key: string | null; users: number }[] {
-  const totals = new Map<string | null, number>();
-  for (const row of rows) totals.set(row[key], (totals.get(row[key]) ?? 0) + row[pick]);
-  return [...totals]
-    .filter(([, users]) => users > 0)
-    .map(([value, users]) => ({ key: value, users }))
-    .sort((a, b) => Number(a.key === null) - Number(b.key === null) || b.users - a.users);
-}
-
-const NOT_RECORDED_TITLE =
-  'No install referrer: every iOS account, and Android accounts with “Share usage data” off or from before attribution was released';
-
-/**
- * Where accounts installed from (#45): which app (Facebook, Instagram,
- * TikTok, …) and what kind of source (Meta ad, Play Store, referral link).
- * Android only; every iOS account is in "Not recorded".
- */
-function InstallSourcesCard({ sources }: { sources: OverviewData['installSources'] }) {
-  const [pick, setPick] = useState<'users' | 'recent'>('users');
-  const description = sources
-    ? `${formatNumber(sources.total)} accounts · Android only: iOS has no per-user install source, so iOS accounts are under “Not recorded”`
-    : 'Not recorded on this database yet';
-  const rows = sources?.rows ?? [];
-  const appBars = sumBy(rows, 'app', pick).map((row) => ({
-    key: row.key ?? 'none',
-    label: (
-      <Link
-        href={`/users?app=${row.key ?? 'none'}`}
-        className="hover:underline"
-        title={row.key === null ? NOT_RECORDED_TITLE : undefined}
-      >
-        {isInstallApp(row.key) ? INSTALL_APP_LABELS[row.key] : 'Not recorded'}
-      </Link>
-    ),
-    value: row.users,
-  }));
-  const channelBars = sumBy(rows, 'channel', pick).map((row) => ({
-    key: row.key ?? 'none',
-    label: (
-      <Link
-        href={`/users?source=${row.key ?? 'none'}`}
-        className="hover:underline"
-        title={
-          isInstallChannel(row.key) ? INSTALL_CHANNEL_DESCRIPTIONS[row.key] : NOT_RECORDED_TITLE
-        }
-      >
-        {isInstallChannel(row.key) ? INSTALL_CHANNEL_LABELS[row.key] : 'Not recorded'}
-      </Link>
-    ),
-    value: row.users,
-  }));
-  const tiktokMissing = !rows.some((row) => row.app === 'tiktok');
-  return (
-    <SectionCard
-      title="Install source"
-      description={description}
-      action={
-        <Link href="/ads" className={cardLinkClass}>
-          Ads →
-        </Link>
-      }
-    >
-      {!sources ? (
-        <EmptyState title="No install source data">
-          The meta_ads_measurement migration (#45) hasn&apos;t been applied to this database.
-        </EmptyState>
-      ) : sources.total === 0 ? (
-        <EmptyState title="No accounts yet" />
-      ) : (
-        <div className="grid gap-4">
-          <div className="flex gap-1" role="group" aria-label="Accounts shown">
-            {(
-              [
-                ['users', 'All accounts'],
-                ['recent', `Signed up in the last ${sources.recentDays} days`],
-              ] as const
-            ).map(([value, label]) => (
-              <Button
-                key={value}
-                size="sm"
-                variant={pick === value ? 'secondary' : 'ghost'}
-                aria-pressed={pick === value}
-                onClick={() => setPick(value)}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-          {appBars.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No sign-ups in this window.</p>
-          ) : (
-            <div className="grid gap-6 md:grid-cols-2">
-              <div className="grid content-start gap-2">
-                <p className="text-sm font-medium">By app</p>
-                <BarList unit={['user', 'users']} data={appBars} />
-              </div>
-              <div className="grid content-start gap-2">
-                <p className="text-sm font-medium">By kind of source</p>
-                <BarList unit={['user', 'users']} data={channelBars} />
-              </div>
-            </div>
-          )}
-          {tiktokMissing ? (
-            <p className="text-xs text-muted-foreground">
-              TikTok shows up here only when a TikTok ad&apos;s Play Store link carries{' '}
-              <code className="rounded bg-muted px-1 font-mono">utm_source=tiktok</code>: TikTok has
-              no install referrer of its own. Facebook and Instagram come from Meta&apos;s install
-              referrer.
-            </p>
-          ) : null}
         </div>
       )}
     </SectionCard>

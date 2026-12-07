@@ -15,8 +15,6 @@ export function userListUrl(params: UserListParams): Record<string, string | num
     sort: params.sort === 'last_active' ? undefined : params.sort,
     platform: params.platform === 'all' ? undefined : params.platform,
     below: params.appBelow ?? undefined,
-    source: params.source === 'all' ? undefined : params.source,
-    app: params.app === 'all' ? undefined : params.app,
     country: params.country === 'all' ? undefined : params.country,
     from: params.from === 'all' ? undefined : params.from,
     page: params.page > 1 ? params.page : undefined,

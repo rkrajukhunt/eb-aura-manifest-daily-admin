@@ -10,7 +10,6 @@ describe('groupsFor', () => {
       'overview',
       'device-breakdown',
       'ai-cost-summary',
-      'install-sources',
       'install-countries',
       'user-sources',
       'link-clicks',
