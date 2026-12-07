@@ -34,7 +34,7 @@ export interface VoiceSettings {
  */
 export const PACE_MIN = 0.75;
 export const PACE_MAX = 1;
-export const DEFAULT_PACE = 0.9;
+export const DEFAULT_PACE = 0.85;
 
 /** One voice as GET /v1/admin/voices returns it. */
 export interface AdminVoice {
