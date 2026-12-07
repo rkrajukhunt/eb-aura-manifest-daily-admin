@@ -11,6 +11,7 @@ import type {
 } from './test-users';
 import type { AdminBed } from './music';
 import type { AdminVoice } from './voices';
+import type { AdminCollection, AdminTrack, UploadType } from './library';
 
 /**
  * The dashboard's client for the backend's admin API (#62).
@@ -184,4 +185,61 @@ export interface AdsSyncResult {
 /** Pulls Meta Insights (28 days) and RevenueCat metrics (35 days) now (Ads page). */
 export function syncAds(): Promise<AdsSyncResult> {
   return call('POST', 'ads/sync');
+}
+
+// ── Library (2026-12-04) ─────────────────────────────────────────────────────
+
+/** Every collection with its tracks, drafts and archived included (Library page). */
+export function listLibrary(): Promise<{ collections: AdminCollection[] }> {
+  return call('GET', 'library');
+}
+
+export function createCollection(input: Record<string, unknown>): Promise<AdminCollection> {
+  return call('POST', 'library/collections', input);
+}
+
+export function updateCollection(
+  id: string,
+  patch: Record<string, unknown>,
+): Promise<AdminCollection> {
+  return call('PATCH', `library/collections/${encodeURIComponent(id)}`, patch);
+}
+
+/** The backend voices the script on ElevenLabs before answering: allow tens of seconds. */
+export function addScriptTrack(
+  collectionId: string,
+  input: { title: string; script: string; voiceKey?: string; actor: string },
+): Promise<AdminTrack> {
+  return call(
+    'POST',
+    `library/collections/${encodeURIComponent(collectionId)}/tracks/script`,
+    input,
+  );
+}
+
+/** Makes the track and a one-time link the BROWSER uploads the file to. */
+export function startTrackUpload(
+  collectionId: string,
+  input: { title: string; contentType: UploadType; actor: string },
+): Promise<{ track: AdminTrack; uploadUrl: string }> {
+  return call(
+    'POST',
+    `library/collections/${encodeURIComponent(collectionId)}/tracks/upload`,
+    input,
+  );
+}
+
+export function finishTrackUpload(
+  trackId: string,
+  input: { durationMs: number; actor: string },
+): Promise<AdminTrack> {
+  return call('POST', `library/tracks/${encodeURIComponent(trackId)}/upload-complete`, input);
+}
+
+export function revoiceTrack(trackId: string, actor: string): Promise<AdminTrack> {
+  return call('POST', `library/tracks/${encodeURIComponent(trackId)}/voice`, { actor });
+}
+
+export function updateTrack(trackId: string, patch: Record<string, unknown>): Promise<AdminTrack> {
+  return call('PATCH', `library/tracks/${encodeURIComponent(trackId)}`, patch);
 }
