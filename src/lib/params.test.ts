@@ -30,7 +30,6 @@ describe('parseUserListParams', () => {
       source: 'all',
       app: 'all',
       country: 'all',
-      heard: 'all',
       from: 'all',
       page: 1,
     });
@@ -48,7 +47,6 @@ describe('parseUserListParams', () => {
       source: 'meta',
       app: 'instagram',
       country: 'in',
-      heard: 'tiktok',
       from: 'instagram',
       page: '3',
     });
@@ -63,7 +61,6 @@ describe('parseUserListParams', () => {
       source: 'meta',
       app: 'instagram',
       country: 'IN',
-      heard: 'tiktok',
       from: 'instagram',
       page: 3,
     });
@@ -89,8 +86,6 @@ describe('parseUserListParams', () => {
     assert.equal(parseUserListParams({ country: 'ZZ' }).country, 'all');
     assert.equal(parseUserListParams({ country: "IN'; --" }).country, 'all');
     assert.equal(parseUserListParams({ country: 'none' }).country, 'none');
-    assert.equal(parseUserListParams({ heard: 'myspace' }).heard, 'all');
-    assert.equal(parseUserListParams({ heard: 'none' }).heard, 'none');
     assert.equal(parseUserListParams({ from: 'snapchat' }).from, 'all');
     assert.equal(parseUserListParams({ from: 'facebook' }).from, 'facebook');
     assert.equal(parseUserListParams({ below: "1.0'; --" }).appBelow, null);

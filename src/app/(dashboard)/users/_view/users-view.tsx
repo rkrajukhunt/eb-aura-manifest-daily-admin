@@ -21,8 +21,6 @@ import { unlessDefault, useListParams } from '@/hooks/use-list-params';
 import { appVersionLabel, DEVICE_PLATFORMS, PLATFORM_LABELS, platformLabel } from '@/lib/devices';
 import { formatDate, formatNumber } from '@/lib/format';
 import {
-  HEARD_FROM,
-  HEARD_FROM_LABELS,
   INSTALL_APP_LABELS,
   INSTALL_APPS,
   INSTALL_CHANNEL_DESCRIPTIONS,
@@ -58,7 +56,6 @@ const KEYS = [
   'source',
   'app',
   'country',
-  'heard',
   'from',
   'sort',
   'page',
@@ -82,7 +79,6 @@ const FILTER_KEYS = [
   'source',
   'app',
   'country',
-  'heard',
   'from',
 ] as const;
 
@@ -140,7 +136,6 @@ function isFiltered(params: UserListParams): boolean {
     params.source !== 'all' ||
     params.app !== 'all' ||
     params.country !== 'all' ||
-    params.heard !== 'all' ||
     params.from !== 'all' ||
     params.appBelow,
   );
@@ -263,16 +258,6 @@ export function UsersView() {
               { value: 'none' as const, label: 'Not recorded (incl. iOS)' },
             ]}
             onChange={(value) => update({ app: unlessDefault(value, 'all') })}
-          />
-          <FilterSelect
-            label="Heard from"
-            value={params.heard}
-            options={[
-              { value: 'all' as const, label: 'Any answer' },
-              ...HEARD_FROM.map((key) => ({ value: key, label: HEARD_FROM_LABELS[key] })),
-              { value: 'none' as const, label: 'Not answered' },
-            ]}
-            onChange={(value) => update({ heard: unlessDefault(value, 'all') })}
           />
           <FilterSelect
             label="Country"
@@ -463,12 +448,16 @@ function columns(list: UserList): ColumnDef<Row>[] {
       enableSorting: false,
       cell: ({ row }) => {
         const user = row.original;
-        const found = userSource(user.install_app, user.heard_from);
-        if (!found) {
+        const source = userSource(user.install_app);
+        if (!source) {
           return (
             <span
               className="text-muted-foreground"
-              title="No install referrer and no answer to “How did you find Aura?”"
+              title={
+                user.device_platform === 'ios'
+                  ? 'iOS: the App Store passes no link on to the app, so iOS users can’t be told apart. See “Download links” on the Overview for iOS taps per source.'
+                  : 'No install referrer: installed before this was recorded, or “Share usage data” is off'
+              }
             >
               Unknown
             </span>
@@ -476,10 +465,12 @@ function columns(list: UserList): ColumnDef<Row>[] {
         }
         return (
           <span className="grid leading-tight">
-            <span className="font-medium">{USER_SOURCE_LABELS[found.source]}</span>
-            <span className="text-xs text-muted-foreground">
-              {found.basis === 'referrer' ? 'Install referrer' : 'She said'}
-            </span>
+            <span className="font-medium">{USER_SOURCE_LABELS[source]}</span>
+            {user.install_detail ? (
+              <span className="max-w-48 truncate text-xs text-muted-foreground">
+                {user.install_detail}
+              </span>
+            ) : null}
           </span>
         );
       },

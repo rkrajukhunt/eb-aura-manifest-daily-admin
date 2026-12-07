@@ -18,7 +18,6 @@ export function userListUrl(params: UserListParams): Record<string, string | num
     source: params.source === 'all' ? undefined : params.source,
     app: params.app === 'all' ? undefined : params.app,
     country: params.country === 'all' ? undefined : params.country,
-    heard: params.heard === 'all' ? undefined : params.heard,
     from: params.from === 'all' ? undefined : params.from,
     page: params.page > 1 ? params.page : undefined,
   };

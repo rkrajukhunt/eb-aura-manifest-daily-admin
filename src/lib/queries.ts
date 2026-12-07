@@ -6,7 +6,7 @@ import type { AppConfigRow, Platform } from './app-config';
 import { cachedQuery, hasCachedQuery } from './cache';
 import { topWithOther, versionArraySql } from './devices';
 import { readOnly, readOnlyWeb, tableExists } from './db';
-import { heardFromSql, installAppSql, installChannelSql } from './install-source';
+import { installAppSql, installChannelSql } from './install-source';
 import { countryFromTimezone, timezonesForCountry } from './location';
 import { TIMEZONE_COUNTRY } from './timezone-countries';
 import { userSourceSql } from './user-source';
@@ -273,7 +273,6 @@ export async function getOverview(): Promise<Overview> {
        ),
        recent_users as (
          select u.id, u.email::text as email, p.name, u.created_at, u.last_sign_in_at,
-                ${heardFromSql('u')} as heard_from,
                 u.raw_app_meta_data ->> 'provider' as provider,
                 coalesce(u.is_anonymous, false) as is_anonymous,
                 p.onboarding_completed_at, p.timezone,
@@ -373,7 +372,6 @@ function normalizeUserRow(user: UserRow): UserRow {
     install_detail: user.install_detail ?? null,
     install_app: user.install_app ?? null,
     install_timezone: user.install_timezone ?? null,
-    heard_from: user.heard_from ?? null,
     user_source: user.user_source ?? null,
   };
 }
@@ -506,9 +504,7 @@ export interface UserRow {
    * `location.ts` turns into the country she installed in. Null when unknown.
    */
   install_timezone: string | null;
-  /** Her answer to "How did you find Aura?" in onboarding (`HeardFrom`); null = not answered. */
-  heard_from: string | null;
-  /** One answer to "where from" (`UserSource`): referrer if specific, else her answer; null = unknown. */
+  /** Where she came from (`UserSource`: facebook, instagram, tiktok, …); null = unknown (every iOS user). */
   user_source: string | null;
 }
 
@@ -583,8 +579,7 @@ function userRowsCte(withDevices: boolean, withAttribution: boolean): string {
     : '';
   return `user_rows as (
   select u.id, u.email::text as email, p.name, u.created_at, u.last_sign_in_at,
-         hf.heard_from,
-         ${userSourceSql(appExpr, 'hf.heard_from')} as user_source,
+         ${userSourceSql(appExpr)} as user_source,
          u.raw_app_meta_data ->> 'provider' as provider,
          coalesce(u.is_anonymous, false) as is_anonymous,
          p.onboarding_completed_at, p.timezone,
@@ -596,7 +591,6 @@ function userRowsCte(withDevices: boolean, withAttribution: boolean): string {
   left join public.profiles p on p.user_id = u.id
   left join public.subscription_state s on s.user_id = u.id
   left join last_event le on le.user_id = u.id
-  left join lateral (select ${heardFromSql('u')} as heard_from) hf on true
   ${attributionJoin}
   ${deviceJoin}
 )`;
@@ -655,8 +649,6 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
     else if (params.app !== 'all') conditions.push(`r.install_app = ${bind(params.app)}`);
     if (params.from === 'none') conditions.push('r.user_source is null');
     else if (params.from !== 'all') conditions.push(`r.user_source = ${bind(params.from)}`);
-    if (params.heard === 'none') conditions.push('r.heard_from is null');
-    else if (params.heard !== 'all') conditions.push(`r.heard_from = ${bind(params.heard)}`);
     if (params.country === 'none')
       conditions.push(
         `(r.install_timezone is null or not (r.install_timezone = any(${bind(Object.keys(TIMEZONE_COUNTRY))}::text[])))`,
@@ -1469,29 +1461,6 @@ export async function getInstallSources(): Promise<InstallSources | null> {
   );
 }
 
-export interface HeardFromRow {
-  /** A `HeardFrom` key; null = not answered. */
-  heard_from: string | null;
-  users: number;
-  recent: number;
-}
-
-/** Accounts by their answer to "How did you find Aura?" (onboarding, iOS and Android). */
-export async function getHeardFrom(): Promise<HeardFromRow[]> {
-  return cachedQuery('heard-from', () =>
-    readOnly((query) =>
-      query<HeardFromRow>(
-        `select c.heard_from, count(*)::int as users,
-                count(*) filter (where c.created_at >= now() - make_interval(days => $1::int))::int as recent
-           from (select ${heardFromSql('u')} as heard_from, u.created_at from auth.users u) c
-          group by c.heard_from
-          order by (c.heard_from is null), users desc`,
-        [INSTALL_SOURCE_RECENT_DAYS],
-      ),
-    ),
-  );
-}
-
 export interface UserSourceRow {
   /** A `UserSource`; null = unknown. */
   source: string | null;
@@ -1512,16 +1481,57 @@ export async function getUserSources(): Promise<UserSourceRow[]> {
         `select c.source, count(*)::int as users,
                 count(*) filter (where c.created_at >= now() - make_interval(days => $1::int))::int as recent
            from (
-             select ${userSourceSql(withAttribution ? 'ia.app' : 'null::text', 'hf.heard_from')} as source,
+             select ${userSourceSql(withAttribution ? 'ia.app' : 'null::text')} as source,
                     u.created_at
                from auth.users u
-               left join lateral (select ${heardFromSql('u')} as heard_from) hf on true
                ${appJoin}
            ) c
           group by c.source
           order by (c.source is null), users desc`,
         [INSTALL_SOURCE_RECENT_DAYS],
       );
+    }),
+  );
+}
+
+export interface LinkClickRow {
+  /** The `<source>` of a `/go/<source>` link, e.g. "instagram". */
+  source: string;
+  ios: number;
+  android: number;
+  other: number;
+  /** All platforms, in the last `recentDays`. */
+  recent: number;
+  total: number;
+}
+
+export interface LinkClicks {
+  recentDays: number;
+  rows: LinkClickRow[];
+}
+
+/**
+ * Taps on the `/go/<source>` download links, per source and platform. The only
+ * per-source number for iOS, where the store passes nothing on to the app.
+ * Null when the link_clicks migration hasn't reached this database.
+ */
+export async function getLinkClicks(): Promise<LinkClicks | null> {
+  return cachedQuery('link-clicks', () =>
+    readOnly(async (query) => {
+      if (!(await tableExists(query, 'public.link_clicks'))) return null;
+      const rows = await query<LinkClickRow>(
+        `select source,
+                count(*) filter (where platform = 'ios')::int as ios,
+                count(*) filter (where platform = 'android')::int as android,
+                count(*) filter (where platform = 'other')::int as other,
+                count(*) filter (where clicked_at >= now() - make_interval(days => $1::int))::int as recent,
+                count(*)::int as total
+           from public.link_clicks
+          group by source
+          order by total desc`,
+        [INSTALL_SOURCE_RECENT_DAYS],
+      );
+      return { recentDays: INSTALL_SOURCE_RECENT_DAYS, rows };
     }),
   );
 }

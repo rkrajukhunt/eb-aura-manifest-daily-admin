@@ -1,8 +1,6 @@
 import { isActionKey, type ActionKey } from './activity.ts';
 import { normalizeVersion, PLATFORM_FILTERS, type PlatformFilter } from './devices.ts';
 import {
-  HEARD_FROM_FILTERS,
-  type HeardFromFilter,
   INSTALL_APP_FILTERS,
   INSTALL_CHANNEL_FILTERS,
   type InstallAppFilter,
@@ -146,9 +144,7 @@ export interface UserListParams {
   app: InstallAppFilter;
   /** ISO country she installed in (from the device timezone, location.ts); `none` = unknown. */
   country: CountryFilter;
-  /** Her answer to "How did you find Aura?"; `none` = not answered. */
-  heard: HeardFromFilter;
-  /** Where she came from, referrer or her answer (user-source.ts); `none` = unknown. */
+  /** Where she came from: Facebook, Instagram, TikTok, … (user-source.ts); `none` = unknown. */
   from: UserSourceFilter;
   page: number;
 }
@@ -165,7 +161,6 @@ export function parseUserListParams(raw: RawSearchParams): UserListParams {
     source: oneOf(first(raw.source), INSTALL_CHANNEL_FILTERS, 'all'),
     app: oneOf(first(raw.app), INSTALL_APP_FILTERS, 'all'),
     country: parseCountryFilter(first(raw.country)),
-    heard: oneOf(first(raw.heard), HEARD_FROM_FILTERS, 'all'),
     from: oneOf(first(raw.from), USER_SOURCE_FILTERS, 'all'),
     page: pageNumber(first(raw.page)),
   };

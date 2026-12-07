@@ -39,12 +39,10 @@ import {
 } from '@/lib/format';
 import {
   adInteractionLabel,
-  HEARD_FROM_LABELS,
   INSTALL_APP_LABELS,
   INSTALL_CHANNEL_DESCRIPTIONS,
   INSTALL_CHANNEL_LABELS,
   installSourceLabel,
-  isHeardFrom,
   isInstallApp,
   isInstallChannel,
   metaAppLabel,
@@ -410,7 +408,6 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
             installSource={user.installSource}
             platform={latestDevice?.platform ?? null}
             installTimezone={user.profile.install_timezone}
-            heardFrom={user.profile.heard_from}
             timeZone={timeZone}
           />
 
@@ -618,13 +615,11 @@ function InstallSourceCard({
   installSource,
   platform,
   installTimezone,
-  heardFrom,
   timeZone,
 }: {
   installSource: User['installSource'];
   platform: string | null;
   installTimezone: string | null;
-  heardFrom: string | null;
   timeZone: string;
 }) {
   const row = installSource.row;
@@ -641,32 +636,13 @@ function InstallSourceCard({
             {
               label: 'Source',
               value: (() => {
-                const found = userSource(installSource.row?.app, heardFrom);
-                if (!found) return 'Unknown';
-                return (
-                  <span className="grid gap-0.5">
-                    <span className="font-medium">{USER_SOURCE_LABELS[found.source]}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {found.basis === 'referrer'
-                        ? 'From the install referrer (measured)'
-                        : 'From her answer in onboarding'}
-                    </span>
-                  </span>
-                );
+                const source = userSource(installSource.row?.app);
+                if (source)
+                  return <span className="font-medium">{USER_SOURCE_LABELS[source]}</span>;
+                return platform === 'ios'
+                  ? 'Unknown: the App Store passes no link on to the app'
+                  : 'Unknown: no install referrer';
               })(),
-            },
-            {
-              label: 'Heard from',
-              value: isHeardFrom(heardFrom) ? (
-                <span className="grid gap-0.5">
-                  <span className="font-medium">{HEARD_FROM_LABELS[heardFrom]}</span>
-                  <span className="text-xs text-muted-foreground">
-                    Her answer to “How did you find Aura?” in onboarding
-                  </span>
-                </span>
-              ) : (
-                (heardFrom ?? 'Not answered')
-              ),
             },
             {
               label: 'Location',

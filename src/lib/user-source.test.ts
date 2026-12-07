@@ -1,37 +1,26 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { userSource, userSourceSql } from './user-source.ts';
+import { USER_SOURCES, userSource, userSourceSql } from './user-source.ts';
 
 describe('userSource', () => {
-  it('takes a referrer that names an app first', () => {
-    assert.deepEqual(userSource('instagram', 'tiktok'), { source: 'instagram', basis: 'referrer' });
-    assert.deepEqual(userSource('messenger', null), { source: 'facebook', basis: 'referrer' });
-    assert.deepEqual(userSource('tiktok', null), { source: 'tiktok', basis: 'referrer' });
+  it('names the app from a Meta ad or a download link', () => {
+    assert.equal(userSource('instagram'), 'instagram');
+    assert.equal(userSource('messenger'), 'facebook');
+    assert.equal(userSource('tiktok'), 'tiktok');
+    assert.equal(userSource('other_link'), 'other_link');
   });
 
-  it('prefers her answer over a referrer that only says the store', () => {
-    assert.deepEqual(userSource('play_store', 'instagram'), {
-      source: 'instagram',
-      basis: 'answer',
-    });
-    assert.deepEqual(userSource(null, 'app_store'), { source: 'store', basis: 'answer' });
-    assert.deepEqual(userSource(null, 'friend'), { source: 'friend', basis: 'answer' });
+  it('reads a plain store install as the store, and nothing as unknown', () => {
+    assert.equal(userSource('play_store'), 'store');
+    assert.equal(userSource('direct'), 'store');
+    assert.equal(userSource(null), null);
+    assert.equal(userSource('myspace'), null);
   });
 
-  it('falls back to the plain referrer, then unknown', () => {
-    assert.deepEqual(userSource('play_store', null), { source: 'store', basis: 'referrer' });
-    assert.deepEqual(userSource('direct', null), { source: 'store', basis: 'referrer' });
-    assert.deepEqual(userSource('other_link', null), { source: 'other', basis: 'referrer' });
-    assert.equal(userSource(null, null), null);
-    assert.equal(userSource(null, 'myspace'), null);
-  });
-
-  it('builds SQL in the same order: referrer apps, then the answer, then the fallback', () => {
-    const sql = userSourceSql('ia.app', 'hf.heard_from');
-    const referrer = sql.indexOf(`when ia.app = 'instagram'`);
-    const answer = sql.indexOf(`when hf.heard_from = 'instagram'`);
-    const fallback = sql.indexOf(`when ia.app = 'play_store'`);
-    assert.ok(referrer >= 0 && referrer < answer && answer < fallback);
+  it('builds the same mapping in SQL', () => {
+    const sql = userSourceSql('ia.app');
+    assert.ok(sql.includes(`when ia.app = 'messenger' then 'facebook'`));
+    for (const source of USER_SOURCES) assert.ok(sql.includes(`then '${source}'`));
   });
 });

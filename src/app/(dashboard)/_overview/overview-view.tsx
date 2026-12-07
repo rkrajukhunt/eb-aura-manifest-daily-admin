@@ -25,8 +25,6 @@ import {
   INSTALL_CHANNEL_DESCRIPTIONS,
   INSTALL_CHANNEL_LABELS,
   isInstallApp,
-  HEARD_FROM_LABELS,
-  isHeardFrom,
   isInstallChannel,
 } from '@/lib/install-source';
 import type { OverviewData } from '@/lib/loaders';
@@ -113,7 +111,7 @@ function OverviewSkeleton() {
 }
 
 function Overview({ data }: { data: OverviewData }) {
-  const { overview, devices, aiCost, installSources, installCountries, heardFrom, userSources } =
+  const { overview, devices, aiCost, installSources, installCountries, userSources, linkClicks } =
     data;
   const { totals, timeZone, recentUsers } = overview;
   const now = Date.parse(overview.generatedAt);
@@ -409,7 +407,8 @@ function Overview({ data }: { data: OverviewData }) {
       <AiCostCard summary={aiCost} />
       <DevicesCard devices={devices} />
       <UserSourcesCard sources={userSources} />
-      <InstallSourcesCard sources={installSources} heardFrom={heardFrom} />
+      <LinkClicksCard clicks={linkClicks} />
+      <InstallSourcesCard sources={installSources} />
       <InstallCountriesCard countries={installCountries} />
 
       <p className="text-xs text-muted-foreground">
@@ -510,35 +509,8 @@ const NOT_RECORDED_TITLE =
  * TikTok, …) and what kind of source (Meta ad, Play Store, referral link).
  * Android only; every iOS account is in "Not recorded".
  */
-function InstallSourcesCard({
-  sources,
-  heardFrom,
-}: {
-  sources: OverviewData['installSources'];
-  heardFrom: OverviewData['heardFrom'];
-}) {
+function InstallSourcesCard({ sources }: { sources: OverviewData['installSources'] }) {
   const [pick, setPick] = useState<'users' | 'recent'>('users');
-  const heardBars = heardFrom
-    .filter((row) => row[pick] > 0)
-    .map((row) => ({
-      key: row.heard_from ?? 'none',
-      label: (
-        <Link
-          href={`/users?heard=${isHeardFrom(row.heard_from) ? row.heard_from : 'none'}`}
-          className="hover:underline"
-          title={
-            row.heard_from === null
-              ? 'Not answered: onboarded before the question was added, or has not reached it'
-              : undefined
-          }
-        >
-          {isHeardFrom(row.heard_from)
-            ? HEARD_FROM_LABELS[row.heard_from]
-            : (row.heard_from ?? 'Not answered')}
-        </Link>
-      ),
-      value: row[pick],
-    }));
   const description = sources
     ? `${formatNumber(sources.total)} accounts · Android only: iOS has no per-user install source, so iOS accounts are under “Not recorded”`
     : 'Not recorded on this database yet';
@@ -608,16 +580,6 @@ function InstallSourcesCard({
               </Button>
             ))}
           </div>
-          {heardBars.length > 0 ? (
-            <div className="grid content-start gap-2">
-              <p className="text-sm font-medium">They said · “How did you find Aura?”</p>
-              <p className="text-xs text-muted-foreground">
-                Asked in onboarding, iOS and Android. Self-reported, so it covers what the referrer
-                can&apos;t (iOS, TikTok without utm tags, word of mouth).
-              </p>
-              <BarList unit={['user', 'users']} data={heardBars} />
-            </div>
-          ) : null}
           {appBars.length === 0 ? (
             <p className="text-sm text-muted-foreground">No sign-ups in this window.</p>
           ) : (
@@ -664,7 +626,7 @@ function UserSourcesCard({ sources }: { sources: OverviewData['userSources'] }) 
           className="hover:underline"
           title={
             row.source === null
-              ? 'No install referrer that names an app, and no answer to “How did you find Aura?” (onboarded before it was asked)'
+              ? 'No install referrer: every iOS account, and Android accounts from before it was recorded or with “Share usage data” off'
               : undefined
           }
         >
@@ -676,7 +638,7 @@ function UserSourcesCard({ sources }: { sources: OverviewData['userSources'] }) 
   return (
     <SectionCard
       title="Where users came from"
-      description={`${formatNumber(total)} accounts · Facebook, Instagram, TikTok and more: the install referrer when it names an app, else what she answered in onboarding`}
+      description={`${formatNumber(total)} accounts · from the Meta ad or /go/ download link she installed through (Android). iOS passes no link on, so iOS accounts are Unknown here: see Download links for iOS taps`}
     >
       {total === 0 ? (
         <EmptyState title="No accounts yet" />
@@ -707,6 +669,64 @@ function UserSourcesCard({ sources }: { sources: OverviewData['userSources'] }) 
           )}
         </div>
       )}
+    </SectionCard>
+  );
+}
+
+/** Where the backend (and so /go/) is served; set NEXT_PUBLIC_DOWNLOAD_LINK_BASE. */
+const DOWNLOAD_LINK_BASE = (
+  process.env.NEXT_PUBLIC_DOWNLOAD_LINK_BASE ?? 'https://tryclawhost.com'
+).replace(/\/$/, '');
+
+/**
+ * Taps on the `/go/<source>` download links (backend DownloadLinkController),
+ * per source and platform, with ready-made links to copy.
+ */
+function LinkClicksCard({ clicks }: { clicks: OverviewData['linkClicks'] }) {
+  return (
+    <SectionCard
+      title="Download links"
+      description="Put a /go/ link in a bio, post or ad: each tap is counted, then the phone goes to its store. An Android install from a link shows that source on the user; on iOS only the taps are known"
+    >
+      <div className="grid gap-4">
+        <div className="grid gap-1">
+          {['instagram', 'facebook', 'tiktok', 'youtube'].map((source) => (
+            <code key={source} className="w-fit rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+              {`${DOWNLOAD_LINK_BASE}/go/${source}`}
+            </code>
+          ))}
+          <p className="text-xs text-muted-foreground">
+            Any lowercase name works (/go/whatsapp, /go/influencer-asha). Add ?c=name to tell
+            campaigns apart: /go/instagram?c=dec-sale.
+          </p>
+        </div>
+        {!clicks ? (
+          <EmptyState title="Not live on this database yet">
+            The link_clicks migration hasn&apos;t been applied, or the backend with /go/ isn&apos;t
+            deployed.
+          </EmptyState>
+        ) : clicks.rows.length === 0 ? (
+          <EmptyState title="No taps yet">Share a /go/ link to start counting.</EmptyState>
+        ) : (
+          <BarList
+            unit={['tap', 'taps']}
+            data={clicks.rows.map((row) => ({
+              key: row.source,
+              label: (
+                <span
+                  title={`Android ${row.android} · iOS ${row.ios} · computer ${row.other} · last ${clicks.recentDays} days ${row.recent}`}
+                >
+                  {isUserSource(row.source) ? USER_SOURCE_LABELS[row.source] : row.source}
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    Android {formatNumber(row.android)} · iOS {formatNumber(row.ios)}
+                  </span>
+                </span>
+              ),
+              value: row.total,
+            }))}
+          />
+        )}
+      </div>
     </SectionCard>
   );
 }
