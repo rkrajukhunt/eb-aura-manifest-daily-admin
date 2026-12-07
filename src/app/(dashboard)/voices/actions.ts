@@ -55,9 +55,13 @@ export async function createVoiceAction(values: VoiceFormValues): Promise<VoiceA
   await requireAdmin();
   const parsed = parseVoiceForm(values, 'create');
   if (!parsed.ok) return fail('Fix the highlighted fields and save again.', parsed.errors);
-  const { speed, ...rest } = parsed.value;
+  const { speed, pace, ...rest } = parsed.value;
   try {
-    const voice = await createVoice({ ...rest, voiceSettings: { speed }, actor: await actor() });
+    const voice = await createVoice({
+      ...rest,
+      voiceSettings: { speed, pace },
+      actor: await actor(),
+    });
     revalidatePath('/voices');
     return {
       ok: true,

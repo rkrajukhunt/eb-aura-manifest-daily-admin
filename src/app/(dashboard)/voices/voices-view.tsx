@@ -35,8 +35,11 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
+  DEFAULT_PACE,
   GENDER_LABELS,
   GENDERS,
+  PACE_MAX,
+  PACE_MIN,
   suggestKey,
   type AdminVoice,
   type VoiceField,
@@ -245,6 +248,7 @@ function VoiceDialog({
           active: voice.active,
           sortOrder: voice.sortOrder,
           speed: voice.voiceSettings.speed,
+          pace: voice.voiceSettings.pace ?? DEFAULT_PACE,
         }
       : {
           key: '',
@@ -257,6 +261,7 @@ function VoiceDialog({
           active: true,
           sortOrder: nextOrder,
           speed: 0.9,
+          pace: DEFAULT_PACE,
         },
   );
   const [keyTouched, setKeyTouched] = useState(false);
@@ -291,7 +296,8 @@ function VoiceDialog({
   const soundChanges =
     !creating &&
     (values.providerVoiceId !== voice.providerVoiceId ||
-      Number(values.speed) !== voice.voiceSettings.speed);
+      Number(values.speed) !== voice.voiceSettings.speed ||
+      Number(values.pace) !== (voice.voiceSettings.pace ?? DEFAULT_PACE));
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose(false)}>
@@ -301,7 +307,7 @@ function VoiceDialog({
           <DialogDescription>
             {creating
               ? 'Find a voice in the ElevenLabs voice library, add it to your ElevenLabs account, and paste its Voice ID. Saving speaks a short preview on ElevenLabs, which also proves it works on our plan.'
-              : 'Name, tagline and switches save at once. A new Voice ID or speed re-speaks the preview on ElevenLabs first.'}
+              : 'Name, tagline and switches save at once. A new Voice ID, speed or pace re-speaks the preview on ElevenLabs first.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -378,7 +384,12 @@ function VoiceDialog({
               onChange={(e) => set('providerVoiceId', e.target.value)}
             />
           </FormField>
-          <FormField id="v-speed" label="Speed" hint="0.7–1.2. Aura uses 0.9." error={errors.speed}>
+          <FormField
+            id="v-speed"
+            label="Speed"
+            hint="ElevenLabs’ own, 0.7–1.2. Aura uses 0.9; it changes little."
+            error={errors.speed}
+          >
             <Input
               type="number"
               step="0.05"
@@ -386,6 +397,21 @@ function VoiceDialog({
               max="1.2"
               value={String(values.speed ?? '')}
               onChange={(e) => set('speed', e.target.value)}
+            />
+          </FormField>
+          <FormField
+            id="v-pace"
+            label="Pace"
+            hint={`Slows the finished voice, pitch kept. 1 = as spoken, ${DEFAULT_PACE} = Aura’s pace, ${PACE_MIN} = slowest.`}
+            error={errors.pace}
+          >
+            <Input
+              type="number"
+              step="0.05"
+              min={String(PACE_MIN)}
+              max={String(PACE_MAX)}
+              value={String(values.pace ?? '')}
+              onChange={(e) => set('pace', e.target.value)}
             />
           </FormField>
           <FormField id="v-order" label="Order" hint="Lower shows first." error={errors.sortOrder}>

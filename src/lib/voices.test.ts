@@ -14,6 +14,7 @@ const good = {
   active: true,
   sortOrder: 90,
   speed: 0.9,
+  pace: 0.9,
 };
 
 test('parses a valid new voice', () => {
@@ -43,6 +44,14 @@ test('refuses a speed outside 0.7–1.2', () => {
   assert.equal(parsed.ok, false);
 });
 
+test('refuses a pace outside 0.75–1, and defaults it to Aura’s 0.9', () => {
+  assert.equal(parseVoiceForm({ ...good, pace: 0.5 }, 'create').ok, false);
+  assert.equal(parseVoiceForm({ ...good, pace: 1.1 }, 'create').ok, false);
+  const { pace: _pace, ...noPace } = good;
+  const parsed = parseVoiceForm(noPace, 'create');
+  assert.equal(parsed.ok && parsed.value.pace, 0.9);
+});
+
 test('suggests a key from the name', () => {
   assert.equal(suggestKey('Sakshi – Warm Bedtime Storyteller'), 'sakshi-warm-bedtime-storyteller');
   assert.equal(suggestKey('  9 Lives '), 'lives');
@@ -70,5 +79,14 @@ test('the patch carries only what changed', () => {
   });
   assert.deepEqual(voicePatch(before, { ...input, gender: 'female', speed: 1 }), {
     voiceSettings: { speed: 1 },
+  });
+  // `before` has no pace (a backend from before 2026-12-07): the form's 0.9 is no change.
+  assert.deepEqual(voicePatch(before, { ...input, gender: 'female', pace: 0.9 }), {});
+  assert.deepEqual(voicePatch(before, { ...input, gender: 'female', pace: 0.85 }), {
+    voiceSettings: { pace: 0.85 },
+  });
+  const paced = { ...before, voiceSettings: { ...before.voiceSettings, pace: 0.85 } };
+  assert.deepEqual(voicePatch(paced, { ...input, gender: 'female', speed: 1, pace: 1 }), {
+    voiceSettings: { speed: 1, pace: 1 },
   });
 });

@@ -20,7 +20,21 @@ export interface VoiceSettings {
   style: number;
   speed: number;
   useSpeakerBoost: boolean;
+  /**
+   * Aura's own slow-down after ElevenLabs speaks (pitch kept): 1 = as spoken.
+   * Absent from a backend older than 2026-12-07, which did not have it.
+   */
+  pace?: number;
 }
+
+/**
+ * Pace bounds and the house pace (backend PacedTtsProvider, 2026-12-07).
+ * ElevenLabs' speed stops at 0.7 and barely moved real moments, so the
+ * backend stretches the finished voice instead.
+ */
+export const PACE_MIN = 0.75;
+export const PACE_MAX = 1;
+export const DEFAULT_PACE = 0.9;
 
 /** One voice as GET /v1/admin/voices returns it. */
 export interface AdminVoice {
@@ -51,6 +65,7 @@ export interface VoiceInput {
   active: boolean;
   sortOrder: number;
   speed: number;
+  pace: number;
 }
 
 export interface NewVoiceInput extends VoiceInput {
@@ -128,6 +143,11 @@ export function parseVoiceForm(
     errors.speed = 'Between 0.7 and 1.2 (0.9 is Aura’s calm pace).';
   }
 
+  const pace = Number(values.pace ?? DEFAULT_PACE);
+  if (!Number.isFinite(pace) || pace < PACE_MIN || pace > PACE_MAX) {
+    errors.pace = `Between ${PACE_MIN} and ${PACE_MAX} (${DEFAULT_PACE} is Aura’s pace, 1 is as spoken).`;
+  }
+
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   const value: VoiceInput = {
     name,
@@ -139,6 +159,7 @@ export function parseVoiceForm(
     active: bool(values.active),
     sortOrder,
     speed,
+    pace,
   };
   return { ok: true, value: mode === 'create' ? { ...value, key } : value };
 }
@@ -159,6 +180,9 @@ export function voicePatch(before: AdminVoice, after: VoiceInput): Record<string
   for (const field of fields) {
     if (before[field] !== after[field]) patch[field] = after[field];
   }
-  if (before.voiceSettings.speed !== after.speed) patch.voiceSettings = { speed: after.speed };
+  const settings: Partial<VoiceSettings> = {};
+  if (before.voiceSettings.speed !== after.speed) settings.speed = after.speed;
+  if ((before.voiceSettings.pace ?? DEFAULT_PACE) !== after.pace) settings.pace = after.pace;
+  if (Object.keys(settings).length > 0) patch.voiceSettings = settings;
   return patch;
 }
