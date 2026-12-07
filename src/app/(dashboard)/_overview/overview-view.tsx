@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useState } from 'react';
 
 import { BarList, ColumnChart } from '@/components/admin/charts';
 import { ActionLabel, PlanBadge, Time, UserCell } from '@/components/admin/display';
@@ -12,13 +13,25 @@ import { RefreshControls } from '@/components/admin/refresh-controls';
 import { cardLinkClass, SectionCard } from '@/components/admin/section-card';
 import { StatCard, StatGrid } from '@/components/admin/stat-card';
 import { DataTable } from '@/components/data-table/data-table';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLiveRefresh } from '@/hooks/use-live-refresh';
 import { actionInfo } from '@/lib/activity';
 import { formatUsd } from '@/lib/ai-usage';
 import { platformLabel } from '@/lib/devices';
 import { formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
+import {
+  INSTALL_APP_LABELS,
+  INSTALL_CHANNEL_DESCRIPTIONS,
+  INSTALL_CHANNEL_LABELS,
+  isInstallApp,
+  HEARD_FROM_LABELS,
+  isHeardFrom,
+  isInstallChannel,
+} from '@/lib/install-source';
 import type { OverviewData } from '@/lib/loaders';
+import { countryFlag, countryName } from '@/lib/location';
+import { isUserSource, USER_SOURCE_LABELS } from '@/lib/user-source';
 import { PLAN_STATUSES } from '@/lib/plan';
 import { cn } from '@/lib/utils';
 import { overviewQuery } from '@/queries/overview';
@@ -100,7 +113,8 @@ function OverviewSkeleton() {
 }
 
 function Overview({ data }: { data: OverviewData }) {
-  const { overview, devices, aiCost } = data;
+  const { overview, devices, aiCost, installSources, installCountries, heardFrom, userSources } =
+    data;
   const { totals, timeZone, recentUsers } = overview;
   const now = Date.parse(overview.generatedAt);
 
@@ -394,6 +408,9 @@ function Overview({ data }: { data: OverviewData }) {
 
       <AiCostCard summary={aiCost} />
       <DevicesCard devices={devices} />
+      <UserSourcesCard sources={userSources} />
+      <InstallSourcesCard sources={installSources} heardFrom={heardFrom} />
+      <InstallCountriesCard countries={installCountries} />
 
       <p className="text-xs text-muted-foreground">
         “Active” means the person did something in the app: opened it (session refresh), signed in,
@@ -463,6 +480,294 @@ function DevicesCard({ devices }: { devices: OverviewData['devices'] }) {
               }))}
             />
           </div>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+type InstallSourceRows = NonNullable<OverviewData['installSources']>['rows'];
+
+/** Sums the (channel, app) rows by one of the two, biggest first, "Not recorded" last. */
+function sumBy(
+  rows: InstallSourceRows,
+  key: 'channel' | 'app',
+  pick: 'users' | 'recent',
+): { key: string | null; users: number }[] {
+  const totals = new Map<string | null, number>();
+  for (const row of rows) totals.set(row[key], (totals.get(row[key]) ?? 0) + row[pick]);
+  return [...totals]
+    .filter(([, users]) => users > 0)
+    .map(([value, users]) => ({ key: value, users }))
+    .sort((a, b) => Number(a.key === null) - Number(b.key === null) || b.users - a.users);
+}
+
+const NOT_RECORDED_TITLE =
+  'No install referrer: every iOS account, and Android accounts with “Share usage data” off or from before attribution was released';
+
+/**
+ * Where accounts installed from (#45): which app (Facebook, Instagram,
+ * TikTok, …) and what kind of source (Meta ad, Play Store, referral link).
+ * Android only; every iOS account is in "Not recorded".
+ */
+function InstallSourcesCard({
+  sources,
+  heardFrom,
+}: {
+  sources: OverviewData['installSources'];
+  heardFrom: OverviewData['heardFrom'];
+}) {
+  const [pick, setPick] = useState<'users' | 'recent'>('users');
+  const heardBars = heardFrom
+    .filter((row) => row[pick] > 0)
+    .map((row) => ({
+      key: row.heard_from ?? 'none',
+      label: (
+        <Link
+          href={`/users?heard=${isHeardFrom(row.heard_from) ? row.heard_from : 'none'}`}
+          className="hover:underline"
+          title={
+            row.heard_from === null
+              ? 'Not answered: onboarded before the question was added, or has not reached it'
+              : undefined
+          }
+        >
+          {isHeardFrom(row.heard_from)
+            ? HEARD_FROM_LABELS[row.heard_from]
+            : (row.heard_from ?? 'Not answered')}
+        </Link>
+      ),
+      value: row[pick],
+    }));
+  const description = sources
+    ? `${formatNumber(sources.total)} accounts · Android only: iOS has no per-user install source, so iOS accounts are under “Not recorded”`
+    : 'Not recorded on this database yet';
+  const rows = sources?.rows ?? [];
+  const appBars = sumBy(rows, 'app', pick).map((row) => ({
+    key: row.key ?? 'none',
+    label: (
+      <Link
+        href={`/users?app=${row.key ?? 'none'}`}
+        className="hover:underline"
+        title={row.key === null ? NOT_RECORDED_TITLE : undefined}
+      >
+        {isInstallApp(row.key) ? INSTALL_APP_LABELS[row.key] : 'Not recorded'}
+      </Link>
+    ),
+    value: row.users,
+  }));
+  const channelBars = sumBy(rows, 'channel', pick).map((row) => ({
+    key: row.key ?? 'none',
+    label: (
+      <Link
+        href={`/users?source=${row.key ?? 'none'}`}
+        className="hover:underline"
+        title={
+          isInstallChannel(row.key) ? INSTALL_CHANNEL_DESCRIPTIONS[row.key] : NOT_RECORDED_TITLE
+        }
+      >
+        {isInstallChannel(row.key) ? INSTALL_CHANNEL_LABELS[row.key] : 'Not recorded'}
+      </Link>
+    ),
+    value: row.users,
+  }));
+  const tiktokMissing = !rows.some((row) => row.app === 'tiktok');
+  return (
+    <SectionCard
+      title="Install source"
+      description={description}
+      action={
+        <Link href="/ads" className={cardLinkClass}>
+          Ads →
+        </Link>
+      }
+    >
+      {!sources ? (
+        <EmptyState title="No install source data">
+          The meta_ads_measurement migration (#45) hasn&apos;t been applied to this database.
+        </EmptyState>
+      ) : sources.total === 0 ? (
+        <EmptyState title="No accounts yet" />
+      ) : (
+        <div className="grid gap-4">
+          <div className="flex gap-1" role="group" aria-label="Accounts shown">
+            {(
+              [
+                ['users', 'All accounts'],
+                ['recent', `Signed up in the last ${sources.recentDays} days`],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={value}
+                size="sm"
+                variant={pick === value ? 'secondary' : 'ghost'}
+                aria-pressed={pick === value}
+                onClick={() => setPick(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          {heardBars.length > 0 ? (
+            <div className="grid content-start gap-2">
+              <p className="text-sm font-medium">They said · “How did you find Aura?”</p>
+              <p className="text-xs text-muted-foreground">
+                Asked in onboarding, iOS and Android. Self-reported, so it covers what the referrer
+                can&apos;t (iOS, TikTok without utm tags, word of mouth).
+              </p>
+              <BarList unit={['user', 'users']} data={heardBars} />
+            </div>
+          ) : null}
+          {appBars.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No sign-ups in this window.</p>
+          ) : (
+            <div className="grid gap-6 md:grid-cols-2">
+              <div className="grid content-start gap-2">
+                <p className="text-sm font-medium">By app</p>
+                <BarList unit={['user', 'users']} data={appBars} />
+              </div>
+              <div className="grid content-start gap-2">
+                <p className="text-sm font-medium">By kind of source</p>
+                <BarList unit={['user', 'users']} data={channelBars} />
+              </div>
+            </div>
+          )}
+          {tiktokMissing ? (
+            <p className="text-xs text-muted-foreground">
+              TikTok shows up here only when a TikTok ad&apos;s Play Store link carries{' '}
+              <code className="rounded bg-muted px-1 font-mono">utm_source=tiktok</code>: TikTok has
+              no install referrer of its own. Facebook and Instagram come from Meta&apos;s install
+              referrer.
+            </p>
+          ) : null}
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+/**
+ * Where accounts came from, one answer each: Facebook, Instagram, TikTok, …
+ * The install referrer when it names an app (Android), else her answer to
+ * "How did you find Aura?" (user-source.ts).
+ */
+function UserSourcesCard({ sources }: { sources: OverviewData['userSources'] }) {
+  const [pick, setPick] = useState<'users' | 'recent'>('users');
+  const total = sources.reduce((sum, row) => sum + row.users, 0);
+  const bars = sources
+    .filter((row) => row[pick] > 0)
+    .map((row) => ({
+      key: row.source ?? 'none',
+      label: (
+        <Link
+          href={`/users?from=${isUserSource(row.source) ? row.source : 'none'}`}
+          className="hover:underline"
+          title={
+            row.source === null
+              ? 'No install referrer that names an app, and no answer to “How did you find Aura?” (onboarded before it was asked)'
+              : undefined
+          }
+        >
+          {isUserSource(row.source) ? USER_SOURCE_LABELS[row.source] : 'Unknown'}
+        </Link>
+      ),
+      value: row[pick],
+    }));
+  return (
+    <SectionCard
+      title="Where users came from"
+      description={`${formatNumber(total)} accounts · Facebook, Instagram, TikTok and more: the install referrer when it names an app, else what she answered in onboarding`}
+    >
+      {total === 0 ? (
+        <EmptyState title="No accounts yet" />
+      ) : (
+        <div className="grid gap-4">
+          <div className="flex gap-1" role="group" aria-label="Accounts shown">
+            {(
+              [
+                ['users', 'All accounts'],
+                ['recent', 'Signed up in the last 30 days'],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={value}
+                size="sm"
+                variant={pick === value ? 'secondary' : 'ghost'}
+                aria-pressed={pick === value}
+                onClick={() => setPick(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          {bars.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No sign-ups in this window.</p>
+          ) : (
+            <BarList unit={['user', 'users']} data={bars} />
+          )}
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+const NO_COUNTRY_TITLE =
+  'No device timezone yet (an account from before device info was recorded), or one that names no country, such as UTC';
+
+/**
+ * Where accounts installed the app: the country of the first install's device
+ * timezone (location.ts). iOS and Android alike; no GPS, no IP.
+ */
+function InstallCountriesCard({ countries }: { countries: OverviewData['installCountries'] }) {
+  const [pick, setPick] = useState<'users' | 'recent'>('users');
+  const bars = countries.rows
+    .filter((row) => row[pick] > 0)
+    .map((row) => ({
+      key: row.country ?? 'none',
+      label: (
+        <Link
+          href={`/users?country=${row.country ?? 'none'}`}
+          className="hover:underline"
+          title={row.country === null ? NO_COUNTRY_TITLE : undefined}
+        >
+          {row.country ? `${countryFlag(row.country)} ${countryName(row.country)}` : 'Unknown'}
+        </Link>
+      ),
+      value: row[pick],
+    }))
+    .sort((a, b) => Number(a.key === 'none') - Number(b.key === 'none') || b.value - a.value);
+  return (
+    <SectionCard
+      title="Install location"
+      description={`${formatNumber(countries.total)} accounts · country from the device timezone at install, iOS and Android`}
+    >
+      {countries.total === 0 ? (
+        <EmptyState title="No accounts yet" />
+      ) : (
+        <div className="grid gap-4">
+          <div className="flex gap-1" role="group" aria-label="Accounts shown">
+            {(
+              [
+                ['users', 'All accounts'],
+                ['recent', `Signed up in the last ${countries.recentDays} days`],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={value}
+                size="sm"
+                variant={pick === value ? 'secondary' : 'ghost'}
+                aria-pressed={pick === value}
+                onClick={() => setPick(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          {bars.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No sign-ups in this window.</p>
+          ) : (
+            <BarList unit={['user', 'users']} data={bars} />
+          )}
         </div>
       )}
     </SectionCard>

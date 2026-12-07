@@ -27,6 +27,11 @@ describe('parseUserListParams', () => {
       sort: 'last_active',
       platform: 'all',
       appBelow: null,
+      source: 'all',
+      app: 'all',
+      country: 'all',
+      heard: 'all',
+      from: 'all',
       page: 1,
     });
   });
@@ -40,6 +45,11 @@ describe('parseUserListParams', () => {
       sort: 'newest',
       platform: 'android',
       below: 'v1.0.5',
+      source: 'meta',
+      app: 'instagram',
+      country: 'in',
+      heard: 'tiktok',
+      from: 'instagram',
       page: '3',
     });
     assert.deepEqual(p, {
@@ -50,6 +60,11 @@ describe('parseUserListParams', () => {
       sort: 'newest',
       platform: 'android',
       appBelow: '1.0.5',
+      source: 'meta',
+      app: 'instagram',
+      country: 'IN',
+      heard: 'tiktok',
+      from: 'instagram',
       page: 3,
     });
   });
@@ -67,6 +82,17 @@ describe('parseUserListParams', () => {
     assert.equal(p.page, 1);
     assert.equal(parseUserListParams({ platform: 'web' }).platform, 'all');
     assert.equal(parseUserListParams({ platform: 'none' }).platform, 'none');
+    assert.equal(parseUserListParams({ source: "meta'; --" }).source, 'all');
+    assert.equal(parseUserListParams({ source: 'none' }).source, 'none');
+    assert.equal(parseUserListParams({ app: 'myspace' }).app, 'all');
+    assert.equal(parseUserListParams({ app: 'tiktok' }).app, 'tiktok');
+    assert.equal(parseUserListParams({ country: 'ZZ' }).country, 'all');
+    assert.equal(parseUserListParams({ country: "IN'; --" }).country, 'all');
+    assert.equal(parseUserListParams({ country: 'none' }).country, 'none');
+    assert.equal(parseUserListParams({ heard: 'myspace' }).heard, 'all');
+    assert.equal(parseUserListParams({ heard: 'none' }).heard, 'none');
+    assert.equal(parseUserListParams({ from: 'snapchat' }).from, 'all');
+    assert.equal(parseUserListParams({ from: 'facebook' }).from, 'facebook');
     assert.equal(parseUserListParams({ below: "1.0'; --" }).appBelow, null);
     assert.equal(parseUserListParams({ below: '1.0.5.6.7' }).appBelow, null);
     assert.equal(parseUserListParams({ page: '1e9' }).page, 1);

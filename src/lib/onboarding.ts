@@ -28,6 +28,21 @@ export const SCREENS: Record<string, ScreenInfo> = {
     question: 'Pronoun',
     labels: { she: 'she/her', he: 'he/him', they: 'they/them' },
   },
+  // 2026-12-07: where she heard about Aura, the self-reported install source.
+  'q-heard-from': {
+    step: 'Heard from',
+    question: 'How did you find Aura?',
+    labels: {
+      instagram: 'Instagram',
+      facebook: 'Facebook',
+      tiktok: 'TikTok',
+      youtube: 'YouTube',
+      google: 'Google search',
+      app_store: 'Browsing the App Store or Play Store',
+      friend: 'A friend or family',
+      other: 'Somewhere else',
+    },
+  },
   'a05-feeling': {
     step: 'Q5',
     question: 'How’s the last week or two actually been?',

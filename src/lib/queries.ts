@@ -6,6 +6,10 @@ import type { AppConfigRow, Platform } from './app-config';
 import { cachedQuery, hasCachedQuery } from './cache';
 import { topWithOther, versionArraySql } from './devices';
 import { readOnly, readOnlyWeb, tableExists } from './db';
+import { heardFromSql, installAppSql, installChannelSql } from './install-source';
+import { countryFromTimezone, timezonesForCountry } from './location';
+import { TIMEZONE_COUNTRY } from './timezone-countries';
+import { userSourceSql } from './user-source';
 import {
   isUuid,
   likePattern,
@@ -269,6 +273,7 @@ export async function getOverview(): Promise<Overview> {
        ),
        recent_users as (
          select u.id, u.email::text as email, p.name, u.created_at, u.last_sign_in_at,
+                ${heardFromSql('u')} as heard_from,
                 u.raw_app_meta_data ->> 'provider' as provider,
                 coalesce(u.is_anonymous, false) as is_anonymous,
                 p.onboarding_completed_at, p.timezone,
@@ -363,6 +368,13 @@ function normalizeUserRow(user: UserRow): UserRow {
     last_sign_in_at: toIso(user.last_sign_in_at),
     onboarding_completed_at: toIso(user.onboarding_completed_at),
     last_active_at: toIso(user.last_active_at),
+    // Only the users list selects these; elsewhere they are absent, not unknown.
+    install_channel: user.install_channel ?? null,
+    install_detail: user.install_detail ?? null,
+    install_app: user.install_app ?? null,
+    install_timezone: user.install_timezone ?? null,
+    heard_from: user.heard_from ?? null,
+    user_source: user.user_source ?? null,
   };
 }
 
@@ -480,6 +492,24 @@ export interface UserRow {
   device_model: string | null;
   app_version: string | null;
   app_build: string | null;
+  /**
+   * Where she installed from (`user_attribution`, #45): an `InstallChannel`,
+   * or null when nothing was recorded (always on iOS).
+   */
+  install_channel: string | null;
+  /** The campaign of a Meta install, or the utm source of a referral link; else null. */
+  install_detail: string | null;
+  /** The app or site she came from (`InstallApp`: facebook, instagram, tiktok, …); null when not recorded. */
+  install_app: string | null;
+  /**
+   * The device timezone of her FIRST install (else her profile's), which
+   * `location.ts` turns into the country she installed in. Null when unknown.
+   */
+  install_timezone: string | null;
+  /** Her answer to "How did you find Aura?" in onboarding (`HeardFrom`); null = not answered. */
+  heard_from: string | null;
+  /** One answer to "where from" (`UserSource`): referrer if specific, else her answer; null = unknown. */
+  user_source: string | null;
 }
 
 export interface UserList {
@@ -512,10 +542,27 @@ function lastEventCte(options?: { userParam?: number; sinceParam?: number }): st
  * `user_devices` table (a database the #29 migration has not reached) the same
  * columns are null, so filters simply match nobody instead of failing.
  */
-function userRowsCte(withDevices: boolean): string {
+function userRowsCte(withDevices: boolean, withAttribution: boolean): string {
+  // Install source (#45). Without the table the columns are null and the
+  // source filter matches only "not recorded".
+  const attributionColumns = withAttribution
+    ? `${installChannelSql('ua')} as install_channel,
+         case ${installChannelSql('ua')}
+              when 'meta' then coalesce(ua.campaign_name, ua.campaign_id)
+              when 'referral' then ua.utm ->> 'utm_source'
+         end as install_detail,
+         ia.app as install_app`
+    : 'null::text as install_channel, null::text as install_detail, null::text as install_app';
+  const attributionJoin = withAttribution
+    ? `left join public.user_attribution ua on ua.user_id = u.id
+  left join lateral (select ${installAppSql('ua')} as app) ia on true`
+    : '';
+  const appExpr = withAttribution ? 'ia.app' : 'null::text';
   const deviceColumns = withDevices
-    ? 'dev.platform as device_platform, dev.device_model, dev.app_version, dev.app_build'
-    : 'null::text as device_platform, null::text as device_model, null::text as app_version, null::text as app_build';
+    ? `dev.platform as device_platform, dev.device_model, dev.app_version, dev.app_build,
+         coalesce(first_dev.timezone, p.timezone) as install_timezone`
+    : `null::text as device_platform, null::text as device_model, null::text as app_version, null::text as app_build,
+         p.timezone as install_timezone`;
   const deviceJoin = withDevices
     ? `left join lateral (
     select i.platform, i.device_model, i.app_version, i.app_build
@@ -524,20 +571,33 @@ function userRowsCte(withDevices: boolean): string {
     where ud.user_id = u.id
     order by ud.last_seen_at desc
     limit 1
-  ) dev on true`
+  ) dev on true
+  left join lateral (
+    select i.timezone
+    from public.user_devices ud
+    join public.app_installs i on i.install_id = ud.install_id
+    where ud.user_id = u.id and i.timezone is not null
+    order by i.first_seen_at asc
+    limit 1
+  ) first_dev on true`
     : '';
   return `user_rows as (
   select u.id, u.email::text as email, p.name, u.created_at, u.last_sign_in_at,
+         hf.heard_from,
+         ${userSourceSql(appExpr, 'hf.heard_from')} as user_source,
          u.raw_app_meta_data ->> 'provider' as provider,
          coalesce(u.is_anonymous, false) as is_anonymous,
          p.onboarding_completed_at, p.timezone,
          ${PLAN_SQL} as plan, s.will_renew, s.product_id,
          le.at as last_active_at, le.action as last_action, le.detail as last_action_detail,
-         ${deviceColumns}
+         ${deviceColumns},
+         ${attributionColumns}
   from auth.users u
   left join public.profiles p on p.user_id = u.id
   left join public.subscription_state s on s.user_id = u.id
   left join last_event le on le.user_id = u.id
+  left join lateral (select ${heardFromSql('u')} as heard_from) hf on true
+  ${attributionJoin}
   ${deviceJoin}
 )`;
 }
@@ -589,6 +649,22 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
     if (params.platform === 'none') conditions.push('r.device_platform is null');
     else if (params.platform !== 'all')
       conditions.push(`r.device_platform = ${bind(params.platform)}`);
+    if (params.source === 'none') conditions.push('r.install_channel is null');
+    else if (params.source !== 'all') conditions.push(`r.install_channel = ${bind(params.source)}`);
+    if (params.app === 'none') conditions.push('r.install_app is null');
+    else if (params.app !== 'all') conditions.push(`r.install_app = ${bind(params.app)}`);
+    if (params.from === 'none') conditions.push('r.user_source is null');
+    else if (params.from !== 'all') conditions.push(`r.user_source = ${bind(params.from)}`);
+    if (params.heard === 'none') conditions.push('r.heard_from is null');
+    else if (params.heard !== 'all') conditions.push(`r.heard_from = ${bind(params.heard)}`);
+    if (params.country === 'none')
+      conditions.push(
+        `(r.install_timezone is null or not (r.install_timezone = any(${bind(Object.keys(TIMEZONE_COUNTRY))}::text[])))`,
+      );
+    else if (params.country !== 'all')
+      conditions.push(
+        `r.install_timezone = any(${bind(timezonesForCountry(params.country))}::text[])`,
+      );
     if (params.appBelow) {
       const below = bind(params.appBelow);
       conditions.push(
@@ -601,7 +677,11 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
     const cte = lastEventCte(sinceParam === undefined ? undefined : { sinceParam });
 
     return readOnly(async (query, { timeZone }) => {
-      const userRows = userRowsCte(await tableExists(query, 'public.app_installs'));
+      const [withDevices, withAttribution] = await Promise.all([
+        tableExists(query, 'public.app_installs'),
+        tableExists(query, 'public.user_attribution'),
+      ]);
+      const userRows = userRowsCte(withDevices, withAttribution);
       const rows = await query<UserRow & { total: number }>(
         `with ${cte}, ${userRows}
        select r.*, count(*) over ()::int as total
@@ -778,6 +858,27 @@ export interface SupportCheck {
   lastFailure: { artifact: string; error: string | null; created_at: string } | null;
 }
 
+/** Her `user_attribution` row (#45), with the channel the admin shows. */
+export interface InstallAttribution {
+  channel: string;
+  /** An `InstallApp`: facebook, instagram, tiktok, play_store, … */
+  app: string;
+  source: string;
+  platform: string;
+  is_click_through: boolean | null;
+  campaign_id: string | null;
+  campaign_name: string | null;
+  adgroup_id: string | null;
+  adgroup_name: string | null;
+  ad_id: string | null;
+  account_id: string | null;
+  objective: string | null;
+  touch_at: string | null;
+  utm: Record<string, string>;
+  meta_source_app: string | null;
+  created_at: string | null;
+}
+
 export interface UserDetail {
   timeZone: string;
   generatedAt: string;
@@ -797,6 +898,12 @@ export interface UserDetail {
    */
   deviceInfoSince: string | null;
   support: SupportCheck;
+  /**
+   * Where she installed from (#45). `tracked` is false when the
+   * `user_attribution` table has not reached this database; `row` is null
+   * when nothing was recorded for her (always on iOS).
+   */
+  installSource: { tracked: boolean; row: InstallAttribution | null };
   subscription: SubscriptionDetail | null;
   counts: UserCounts;
   sessions: Paged<SessionInfo>;
@@ -1152,9 +1259,46 @@ export async function getUser(
           `select min(first_seen_at) as since from public.app_installs`,
         );
         deviceInfoSince = toIso(since?.since);
+        // Where she installed: her first install's device timezone (location.ts).
+        const [first] = await query<{ timezone: string | null }>(
+          `select i.timezone
+             from public.user_devices ud
+             join public.app_installs i on i.install_id = ud.install_id
+            where ud.user_id = $1::uuid and i.timezone is not null
+            order by i.first_seen_at asc
+            limit 1`,
+          [id],
+        );
+        profile.install_timezone = first?.timezone ?? null;
       }
+      profile.install_timezone ??= profile.timezone;
 
       const support = await supportCheck(query, id);
+
+      const installSource: UserDetail['installSource'] = { tracked: false, row: null };
+      if (await tableExists(query, 'public.user_attribution')) {
+        installSource.tracked = true;
+        const [attribution] = await query<InstallAttribution>(
+          `select ${installChannelSql('ua')} as channel, ${installAppSql('ua')} as app,
+                  ua.source, ua.platform,
+                  ua.is_click_through, ua.campaign_id, ua.campaign_name, ua.adgroup_id,
+                  ua.adgroup_name, ua.ad_id, ua.account_id, ua.objective, ua.touch_at,
+                  ua.utm, ua.meta_source_app, ua.created_at
+             from public.user_attribution ua
+            where ua.user_id = $1::uuid`,
+          [id],
+        );
+        if (attribution) {
+          installSource.row = attribution;
+          profile.install_channel = attribution.channel;
+          profile.install_app = attribution.app;
+          if (attribution.channel === 'meta') {
+            profile.install_detail = attribution.campaign_name ?? attribution.campaign_id;
+          } else if (attribution.channel === 'referral') {
+            profile.install_detail = attribution.utm?.utm_source ?? null;
+          }
+        }
+      }
 
       return {
         timeZone,
@@ -1165,6 +1309,7 @@ export async function getUser(
         recentDevices,
         deviceInfoSince,
         support,
+        installSource,
         subscription,
         counts: row.counts ?? emptyCounts(),
         sessions: { rows: sessions, total: row.sessions_total ?? 0 },
@@ -1267,6 +1412,177 @@ export async function getDeviceBreakdown(): Promise<DeviceBreakdown | null> {
         // The long tail of OS builds is folded into "Other".
         osVersions: topWithOther(row?.os_versions ?? [], 8),
         appVersions: row?.app_versions ?? [],
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Install sources (#45)
+// ---------------------------------------------------------------------------
+
+export interface InstallSourceRow {
+  /** An `InstallChannel`, or null for accounts with nothing recorded. */
+  channel: string | null;
+  /** An `InstallApp` (facebook, instagram, tiktok, …), or null with nothing recorded. */
+  app: string | null;
+  users: number;
+  /** Of those, accounts created in the last 30 days. */
+  recent: number;
+}
+
+export interface InstallSources {
+  total: number;
+  recentDays: number;
+  /** One row per channel and app. */
+  rows: InstallSourceRow[];
+}
+
+const INSTALL_SOURCE_RECENT_DAYS = 30;
+
+/**
+ * Accounts by where they installed from, all time and signed up in the last
+ * 30 days. Null when `user_attribution` has not reached this database.
+ */
+export async function getInstallSources(): Promise<InstallSources | null> {
+  return cachedQuery('install-sources', () =>
+    readOnly(async (query) => {
+      if (!(await tableExists(query, 'public.user_attribution'))) return null;
+      const rows = await query<InstallSourceRow>(
+        `select c.channel, c.app, count(*)::int as users,
+                count(*) filter (where c.created_at >= now() - make_interval(days => $1::int))::int as recent
+           from (
+             select ${installChannelSql('ua')} as channel, ${installAppSql('ua')} as app, u.created_at
+               from auth.users u
+               left join public.user_attribution ua on ua.user_id = u.id
+           ) c
+          group by c.channel, c.app
+          order by (c.channel is null), users desc`,
+        [INSTALL_SOURCE_RECENT_DAYS],
+      );
+      return {
+        total: rows.reduce((sum, row) => sum + row.users, 0),
+        recentDays: INSTALL_SOURCE_RECENT_DAYS,
+        rows,
+      };
+    }),
+  );
+}
+
+export interface HeardFromRow {
+  /** A `HeardFrom` key; null = not answered. */
+  heard_from: string | null;
+  users: number;
+  recent: number;
+}
+
+/** Accounts by their answer to "How did you find Aura?" (onboarding, iOS and Android). */
+export async function getHeardFrom(): Promise<HeardFromRow[]> {
+  return cachedQuery('heard-from', () =>
+    readOnly((query) =>
+      query<HeardFromRow>(
+        `select c.heard_from, count(*)::int as users,
+                count(*) filter (where c.created_at >= now() - make_interval(days => $1::int))::int as recent
+           from (select ${heardFromSql('u')} as heard_from, u.created_at from auth.users u) c
+          group by c.heard_from
+          order by (c.heard_from is null), users desc`,
+        [INSTALL_SOURCE_RECENT_DAYS],
+      ),
+    ),
+  );
+}
+
+export interface UserSourceRow {
+  /** A `UserSource`; null = unknown. */
+  source: string | null;
+  users: number;
+  recent: number;
+}
+
+/** Accounts by where they came from: Facebook, Instagram, TikTok, … (user-source.ts). */
+export async function getUserSources(): Promise<UserSourceRow[]> {
+  return cachedQuery('user-sources', () =>
+    readOnly(async (query) => {
+      const withAttribution = await tableExists(query, 'public.user_attribution');
+      const appJoin = withAttribution
+        ? `left join public.user_attribution ua on ua.user_id = u.id
+               left join lateral (select ${installAppSql('ua')} as app) ia on true`
+        : '';
+      return query<UserSourceRow>(
+        `select c.source, count(*)::int as users,
+                count(*) filter (where c.created_at >= now() - make_interval(days => $1::int))::int as recent
+           from (
+             select ${userSourceSql(withAttribution ? 'ia.app' : 'null::text', 'hf.heard_from')} as source,
+                    u.created_at
+               from auth.users u
+               left join lateral (select ${heardFromSql('u')} as heard_from) hf on true
+               ${appJoin}
+           ) c
+          group by c.source
+          order by (c.source is null), users desc`,
+        [INSTALL_SOURCE_RECENT_DAYS],
+      );
+    }),
+  );
+}
+
+export interface InstallCountryRow {
+  /** ISO 3166 code; null = no timezone, or one that names no country ("UTC"). */
+  country: string | null;
+  users: number;
+  /** Of those, signed up in the last `recentDays`. */
+  recent: number;
+}
+
+export interface InstallCountries {
+  total: number;
+  recentDays: number;
+  rows: InstallCountryRow[];
+}
+
+/**
+ * Accounts by the country they installed in: the first install's device
+ * timezone, else the profile's (same as the users list). Grouped by timezone in
+ * SQL, then by country here, since the timezone → country map is in location.ts.
+ */
+export async function getInstallCountries(): Promise<InstallCountries> {
+  return cachedQuery('install-countries', () =>
+    readOnly(async (query) => {
+      const withDevices = await tableExists(query, 'public.app_installs');
+      const firstDevice = withDevices
+        ? `(select i.timezone
+              from public.user_devices ud
+              join public.app_installs i on i.install_id = ud.install_id
+             where ud.user_id = u.id and i.timezone is not null
+             order by i.first_seen_at asc
+             limit 1)`
+        : 'null::text';
+      const rows = await query<{ timezone: string | null; users: number; recent: number }>(
+        `select c.timezone, count(*)::int as users,
+                count(*) filter (where c.created_at >= now() - make_interval(days => $1::int))::int as recent
+           from (
+             select coalesce(${firstDevice}, p.timezone) as timezone, u.created_at
+               from auth.users u
+               left join public.profiles p on p.user_id = u.id
+           ) c
+          group by c.timezone`,
+        [INSTALL_SOURCE_RECENT_DAYS],
+      );
+      const byCountry = new Map<string | null, InstallCountryRow>();
+      for (const row of rows) {
+        const country = countryFromTimezone(row.timezone);
+        const entry = byCountry.get(country) ?? { country, users: 0, recent: 0 };
+        entry.users += row.users;
+        entry.recent += row.recent;
+        byCountry.set(country, entry);
+      }
+      const sorted = [...byCountry.values()].sort(
+        (a, b) => Number(a.country === null) - Number(b.country === null) || b.users - a.users,
+      );
+      return {
+        total: sorted.reduce((sum, row) => sum + row.users, 0),
+        recentDays: INSTALL_SOURCE_RECENT_DAYS,
+        rows: sorted,
       };
     }),
   );

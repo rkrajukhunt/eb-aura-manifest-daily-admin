@@ -1,6 +1,16 @@
 import { isActionKey, type ActionKey } from './activity.ts';
 import { normalizeVersion, PLATFORM_FILTERS, type PlatformFilter } from './devices.ts';
+import {
+  HEARD_FROM_FILTERS,
+  type HeardFromFilter,
+  INSTALL_APP_FILTERS,
+  INSTALL_CHANNEL_FILTERS,
+  type InstallAppFilter,
+  type InstallChannelFilter,
+} from './install-source.ts';
+import { parseCountryFilter, type CountryFilter } from './location.ts';
 import { PLAN_STATUSES, type PlanStatus } from './plan.ts';
+import { USER_SOURCE_FILTERS, type UserSourceFilter } from './user-source.ts';
 
 /**
  * URL search params → validated filters. Everything the list and feed pages
@@ -130,6 +140,16 @@ export interface UserListParams {
   platform: PlatformFilter;
   /** Only users whose latest app version is below this one, e.g. "1.0.5" (#30). */
   appBelow: string | null;
+  /** Where she installed from (`user_attribution`); `none` = not recorded, every iOS user among them. */
+  source: InstallChannelFilter;
+  /** The app or site she came from (Facebook, Instagram, TikTok, …); `none` = not recorded. */
+  app: InstallAppFilter;
+  /** ISO country she installed in (from the device timezone, location.ts); `none` = unknown. */
+  country: CountryFilter;
+  /** Her answer to "How did you find Aura?"; `none` = not answered. */
+  heard: HeardFromFilter;
+  /** Where she came from, referrer or her answer (user-source.ts); `none` = unknown. */
+  from: UserSourceFilter;
   page: number;
 }
 
@@ -142,6 +162,11 @@ export function parseUserListParams(raw: RawSearchParams): UserListParams {
     sort: oneOf(first(raw.sort), USER_SORTS, 'last_active'),
     platform: oneOf(first(raw.platform), PLATFORM_FILTERS, 'all'),
     appBelow: normalizeVersion(first(raw.below)),
+    source: oneOf(first(raw.source), INSTALL_CHANNEL_FILTERS, 'all'),
+    app: oneOf(first(raw.app), INSTALL_APP_FILTERS, 'all'),
+    country: parseCountryFilter(first(raw.country)),
+    heard: oneOf(first(raw.heard), HEARD_FROM_FILTERS, 'all'),
+    from: oneOf(first(raw.from), USER_SOURCE_FILTERS, 'all'),
     page: pageNumber(first(raw.page)),
   };
 }
