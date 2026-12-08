@@ -218,6 +218,8 @@ function Overview({ data }: { data: OverviewData }) {
         </SectionCard>
       </div>
 
+      <NewUsersCard daily={overview.daily} timeZone={timeZone} />
+
       <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard
           title="Active in the last 24 hours"
@@ -537,6 +539,75 @@ function UserSourcesCard({ sources }: { sources: OverviewData['userSources'] }) 
           )}
         </div>
       )}
+    </SectionCard>
+  );
+}
+
+/**
+ * New accounts per day, in the dashboard's time zone: today, yesterday, the
+ * last 7 and 30 days, a 30-day chart and the last 14 days as plain numbers.
+ * Same data as the sign-up bars in "Daily active users".
+ */
+function NewUsersCard({
+  daily,
+  timeZone,
+}: {
+  daily: OverviewData['overview']['daily'];
+  timeZone: string;
+}) {
+  const newestFirst = [...daily].reverse();
+  const sum = (days: number) => newestFirst.slice(0, days).reduce((n, d) => n + d.signups, 0);
+  const today = newestFirst[0]?.signups ?? 0;
+  const yesterday = newestFirst[1]?.signups ?? 0;
+  const last7 = sum(7);
+  const last30 = sum(30);
+  return (
+    <SectionCard
+      title="New users per day"
+      description={`Accounts created each day, last 30 days (${timeZone})`}
+      action={
+        <Link href="/users?sort=newest" className={cardLinkClass}>
+          Newest users →
+        </Link>
+      }
+    >
+      <div className="grid gap-4">
+        <StatGrid>
+          <StatCard label="Today so far" value={formatNumber(today)} />
+          <StatCard label="Yesterday" value={formatNumber(yesterday)} />
+          <StatCard
+            label="Last 7 days"
+            value={formatNumber(last7)}
+            hint={`${(last7 / 7).toFixed(1)} a day`}
+          />
+          <StatCard
+            label="Last 30 days"
+            value={formatNumber(last30)}
+            hint={`${(last30 / Math.max(daily.length, 1)).toFixed(1)} a day`}
+          />
+        </StatGrid>
+        <ColumnChart
+          caption="New users per day, last 30 days"
+          valueLabel="new users"
+          data={daily.map((d, i) => ({
+            key: d.day,
+            label: i % 5 === 0 || i === daily.length - 1 ? dayLabel(d.day, 'short') : '',
+            title: dayLabel(d.day, 'long'),
+            value: d.signups,
+            highlight: i === daily.length - 1,
+          }))}
+        />
+        <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-4 lg:grid-cols-7">
+          {newestFirst.slice(0, 14).map((d, i) => (
+            <div key={d.day} className="flex justify-between gap-2 border-b py-1">
+              <span className="text-muted-foreground">
+                {i === 0 ? 'Today' : dayLabel(d.day, 'long')}
+              </span>
+              <span className="font-medium tabular-nums">{formatNumber(d.signups)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
     </SectionCard>
   );
 }
