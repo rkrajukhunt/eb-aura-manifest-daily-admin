@@ -20,6 +20,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { unlessDefault, useListParams } from '@/hooks/use-list-params';
 import { appVersionLabel, DEVICE_PLATFORMS, PLATFORM_LABELS, platformLabel } from '@/lib/devices';
 import { formatDate, formatNumber } from '@/lib/format';
+import { COUNTRY_CODES, countryFlag, countryName, installLocation } from '@/lib/location';
 import {
   ACTIVE_WINDOW_LABELS,
   ACTIVE_WINDOWS,
@@ -30,10 +31,22 @@ import {
   type UserSort,
 } from '@/lib/params';
 import { PLAN_LABELS, PLAN_STATUSES } from '@/lib/plan';
+import { USER_SOURCE_LABELS, USER_SOURCES, userSource } from '@/lib/user-source';
 import type { UserList } from '@/lib/queries';
 import { usersQuery } from '@/queries/users';
 
-const KEYS = ['q', 'active', 'plan', 'onboarding', 'platform', 'below', 'sort', 'page'] as const;
+const KEYS = [
+  'q',
+  'active',
+  'plan',
+  'onboarding',
+  'platform',
+  'below',
+  'country',
+  'from',
+  'sort',
+  'page',
+] as const;
 type Key = (typeof KEYS)[number];
 type Row = UserList['rows'][number];
 
@@ -44,7 +57,24 @@ const PROVIDER_LABELS: Record<string, string> = {
   anonymous: 'Anonymous',
 };
 
-const FILTER_KEYS = ['active', 'plan', 'onboarding', 'platform', 'below'] as const;
+const FILTER_KEYS = [
+  'active',
+  'plan',
+  'onboarding',
+  'platform',
+  'below',
+  'country',
+  'from',
+] as const;
+
+/** Every country a timezone maps to, by name. */
+const COUNTRY_OPTIONS = COUNTRY_CODES.map((code) => ({
+  value: code,
+  label: `${countryFlag(code)} ${countryName(code)}`,
+  name: countryName(code),
+}))
+  .sort((a, b) => a.name.localeCompare(b.name))
+  .map(({ value, label }) => ({ value, label }));
 
 const QUICK_FILTERS: { label: string; changes: Partial<Record<Key, string | null>> }[] = [
   { label: 'Everyone', changes: Object.fromEntries(FILTER_KEYS.map((k) => [k, null])) },
@@ -56,6 +86,12 @@ const QUICK_FILTERS: { label: string; changes: Partial<Record<Key, string | null
   { label: 'Onboarding incomplete', changes: { onboarding: 'incomplete' } },
   { label: 'iOS', changes: { platform: 'ios' } },
   { label: 'Android', changes: { platform: 'android' } },
+  { label: 'Facebook', changes: { from: 'facebook' } },
+  { label: 'Instagram', changes: { from: 'instagram' } },
+  { label: 'TikTok', changes: { from: 'tiktok' } },
+  { label: 'YouTube', changes: { from: 'youtube' } },
+  { label: 'Friend', changes: { from: 'friend' } },
+  { label: 'India', changes: { country: 'IN' } },
 ];
 
 /** Which header shows the current SQL sort, and the sort each header click asks for. */
@@ -81,6 +117,8 @@ function isFiltered(params: UserListParams): boolean {
     params.plan !== 'all' ||
     params.onboarding !== 'all' ||
     params.platform !== 'all' ||
+    params.country !== 'all' ||
+    params.from !== 'all' ||
     params.appBelow,
   );
 }
@@ -169,6 +207,26 @@ export function UsersView() {
               { value: 'none' as const, label: 'No device info yet' },
             ]}
             onChange={(value) => update({ platform: unlessDefault(value, 'all') })}
+          />
+          <FilterSelect
+            label="Source"
+            value={params.from}
+            options={[
+              { value: 'all' as const, label: 'Any source' },
+              ...USER_SOURCES.map((key) => ({ value: key, label: USER_SOURCE_LABELS[key] })),
+              { value: 'none' as const, label: 'Unknown' },
+            ]}
+            onChange={(value) => update({ from: unlessDefault(value, 'all') })}
+          />
+          <FilterSelect
+            label="Country"
+            value={params.country}
+            options={[
+              { value: 'all', label: 'Any country' },
+              ...COUNTRY_OPTIONS,
+              { value: 'none', label: 'Unknown' },
+            ]}
+            onChange={(value) => update({ country: unlessDefault(value, 'all') })}
           />
           <AppBelowInput value={params.appBelow} onChange={(below) => update({ below })} />
           <FilterSelect
@@ -341,6 +399,69 @@ function columns(list: UserList): ColumnDef<Row>[] {
         ) : (
           <span className="text-muted-foreground">—</span>
         ),
+      meta: { className: 'whitespace-nowrap' },
+    },
+    {
+      id: 'user_source',
+      header: 'Source',
+      enableSorting: false,
+      cell: ({ row }) => {
+        const user = row.original;
+        const source = userSource(user.install_app);
+        if (!source) {
+          return (
+            <span
+              className="text-muted-foreground"
+              title={
+                user.device_platform === 'ios'
+                  ? 'iOS: the App Store passes no link on to the app, so iOS users can’t be told apart. See “Download links” on the Overview for iOS taps per source.'
+                  : 'No install referrer: installed before this was recorded, or “Share usage data” is off'
+              }
+            >
+              Unknown
+            </span>
+          );
+        }
+        return (
+          <span className="grid leading-tight">
+            <span className="font-medium">{USER_SOURCE_LABELS[source]}</span>
+            {user.install_detail ? (
+              <span className="max-w-48 truncate text-xs text-muted-foreground">
+                {user.install_detail}
+              </span>
+            ) : null}
+          </span>
+        );
+      },
+      meta: { className: 'whitespace-nowrap' },
+    },
+    {
+      id: 'location',
+      header: 'Location',
+      enableSorting: false,
+      cell: ({ row }) => {
+        const loc = installLocation(row.original.install_timezone);
+        if (!loc.country) {
+          return (
+            <span className="text-muted-foreground" title="No device timezone recorded">
+              {loc.timezone ?? '—'}
+            </span>
+          );
+        }
+        return (
+          <span
+            className="grid leading-tight"
+            title={`Device timezone at install: ${loc.timezone}`}
+          >
+            <span className="font-medium">
+              {countryFlag(loc.country)} {loc.countryName}
+            </span>
+            {loc.city ? (
+              <span className="text-xs text-muted-foreground">{loc.city} time</span>
+            ) : null}
+          </span>
+        );
+      },
       meta: { className: 'whitespace-nowrap' },
     },
     {

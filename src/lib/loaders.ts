@@ -13,6 +13,9 @@ import {
   getAppSwitches,
   getTtsUsage,
   getDeviceBreakdown,
+  getLinkClicks,
+  getUserSources,
+  getInstallCountries,
   getOverview,
   getSupportMessages,
   getWebSupportMessages,
@@ -36,12 +39,15 @@ import {
  */
 
 export async function loadOverview() {
-  const [overview, devices, aiCost] = await Promise.all([
+  const [overview, devices, aiCost, installCountries, userSources, linkClicks] = await Promise.all([
     getOverview(),
     getDeviceBreakdown(),
     getAiCostSummary(),
+    getInstallCountries(),
+    getUserSources(),
+    getLinkClicks(),
   ]);
-  return { overview, devices, aiCost };
+  return { overview, devices, aiCost, installCountries, userSources, linkClicks };
 }
 export type OverviewData = Awaited<ReturnType<typeof loadOverview>>;
 

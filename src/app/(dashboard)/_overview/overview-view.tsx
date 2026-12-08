@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useState } from 'react';
 
 import { BarList, ColumnChart } from '@/components/admin/charts';
 import { ActionLabel, PlanBadge, Time, UserCell } from '@/components/admin/display';
@@ -12,6 +13,7 @@ import { RefreshControls } from '@/components/admin/refresh-controls';
 import { cardLinkClass, SectionCard } from '@/components/admin/section-card';
 import { StatCard, StatGrid } from '@/components/admin/stat-card';
 import { DataTable } from '@/components/data-table/data-table';
+import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLiveRefresh } from '@/hooks/use-live-refresh';
 import { actionInfo } from '@/lib/activity';
@@ -19,6 +21,8 @@ import { formatUsd } from '@/lib/ai-usage';
 import { platformLabel } from '@/lib/devices';
 import { formatDateTime, formatDuration, formatNumber, formatPercent } from '@/lib/format';
 import type { OverviewData } from '@/lib/loaders';
+import { countryFlag, countryName } from '@/lib/location';
+import { isUserSource, USER_SOURCE_LABELS } from '@/lib/user-source';
 import { PLAN_STATUSES } from '@/lib/plan';
 import { cn } from '@/lib/utils';
 import { overviewQuery } from '@/queries/overview';
@@ -100,7 +104,7 @@ function OverviewSkeleton() {
 }
 
 function Overview({ data }: { data: OverviewData }) {
-  const { overview, devices, aiCost } = data;
+  const { overview, devices, aiCost, installCountries, userSources, linkClicks } = data;
   const { totals, timeZone, recentUsers } = overview;
   const now = Date.parse(overview.generatedAt);
 
@@ -176,6 +180,8 @@ function Overview({ data }: { data: OverviewData }) {
           href="/users?plan=premium"
         />
       </StatGrid>
+
+      <NewUsersCard daily={overview.daily} timeZone={timeZone} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard
@@ -394,6 +400,9 @@ function Overview({ data }: { data: OverviewData }) {
 
       <AiCostCard summary={aiCost} />
       <DevicesCard devices={devices} />
+      <UserSourcesCard sources={userSources} />
+      <LinkClicksCard clicks={linkClicks} />
+      <InstallCountriesCard countries={installCountries} />
 
       <p className="text-xs text-muted-foreground">
         “Active” means the person did something in the app: opened it (session refresh), signed in,
@@ -463,6 +472,261 @@ function DevicesCard({ devices }: { devices: OverviewData['devices'] }) {
               }))}
             />
           </div>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+/**
+ * Where accounts came from, one answer each: Facebook, Instagram, TikTok, …
+ * The install referrer when it names an app (Android), else her answer to
+ * "How did you find Aura?" (user-source.ts).
+ */
+function UserSourcesCard({ sources }: { sources: OverviewData['userSources'] }) {
+  const [pick, setPick] = useState<'users' | 'recent'>('users');
+  const total = sources.reduce((sum, row) => sum + row.users, 0);
+  const bars = sources
+    .filter((row) => row[pick] > 0)
+    .map((row) => ({
+      key: row.source ?? 'none',
+      label: (
+        <Link
+          href={`/users?from=${isUserSource(row.source) ? row.source : 'none'}`}
+          className="hover:underline"
+          title={
+            row.source === null
+              ? 'No install referrer: every iOS account, and Android accounts from before it was recorded or with “Share usage data” off'
+              : undefined
+          }
+        >
+          {isUserSource(row.source) ? USER_SOURCE_LABELS[row.source] : 'Unknown'}
+        </Link>
+      ),
+      value: row[pick],
+    }));
+  return (
+    <SectionCard
+      title="Where users came from"
+      description={`${formatNumber(total)} accounts · from the Meta ad or /go/ download link she installed through (Android). iOS passes no link on, so iOS accounts are Unknown here: see Download links for iOS taps`}
+    >
+      {total === 0 ? (
+        <EmptyState title="No accounts yet" />
+      ) : (
+        <div className="grid gap-4">
+          <div className="flex gap-1" role="group" aria-label="Accounts shown">
+            {(
+              [
+                ['users', 'All accounts'],
+                ['recent', 'Signed up in the last 30 days'],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={value}
+                size="sm"
+                variant={pick === value ? 'secondary' : 'ghost'}
+                aria-pressed={pick === value}
+                onClick={() => setPick(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          {bars.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No sign-ups in this window.</p>
+          ) : (
+            <BarList unit={['user', 'users']} data={bars} />
+          )}
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+/**
+ * New accounts per day, in the dashboard's time zone: today, yesterday, the
+ * last 7 and 30 days, a 30-day chart and the last 14 days as plain numbers.
+ * Same data as the sign-up bars in "Daily active users".
+ */
+function NewUsersCard({
+  daily,
+  timeZone,
+}: {
+  daily: OverviewData['overview']['daily'];
+  timeZone: string;
+}) {
+  const newestFirst = [...daily].reverse();
+  const sum = (days: number) => newestFirst.slice(0, days).reduce((n, d) => n + d.signups, 0);
+  const today = newestFirst[0]?.signups ?? 0;
+  const yesterday = newestFirst[1]?.signups ?? 0;
+  const last7 = sum(7);
+  const last30 = sum(30);
+  return (
+    <SectionCard
+      title="New users per day"
+      description={`Accounts created each day, last 30 days (${timeZone})`}
+      action={
+        <Link href="/users?sort=newest" className={cardLinkClass}>
+          Newest users →
+        </Link>
+      }
+    >
+      <div className="grid gap-4">
+        <StatGrid>
+          <StatCard label="Today so far" value={formatNumber(today)} />
+          <StatCard label="Yesterday" value={formatNumber(yesterday)} />
+          <StatCard
+            label="Last 7 days"
+            value={formatNumber(last7)}
+            hint={`${(last7 / 7).toFixed(1)} a day`}
+          />
+          <StatCard
+            label="Last 30 days"
+            value={formatNumber(last30)}
+            hint={`${(last30 / Math.max(daily.length, 1)).toFixed(1)} a day`}
+          />
+        </StatGrid>
+        <ColumnChart
+          caption="New users per day, last 30 days"
+          valueLabel="new users"
+          data={daily.map((d, i) => ({
+            key: d.day,
+            label: i % 5 === 0 || i === daily.length - 1 ? dayLabel(d.day, 'short') : '',
+            title: dayLabel(d.day, 'long'),
+            value: d.signups,
+            highlight: i === daily.length - 1,
+          }))}
+        />
+        <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-4 lg:grid-cols-7">
+          {newestFirst.slice(0, 14).map((d, i) => (
+            <div key={d.day} className="flex justify-between gap-2 border-b py-1">
+              <span className="text-muted-foreground">
+                {i === 0 ? 'Today' : dayLabel(d.day, 'long')}
+              </span>
+              <span className="font-medium tabular-nums">{formatNumber(d.signups)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </SectionCard>
+  );
+}
+
+/** Where the backend (and so /go/) is served; set NEXT_PUBLIC_DOWNLOAD_LINK_BASE. */
+const DOWNLOAD_LINK_BASE = (
+  process.env.NEXT_PUBLIC_DOWNLOAD_LINK_BASE ?? 'https://tryclawhost.com'
+).replace(/\/$/, '');
+
+/**
+ * Taps on the `/go/<source>` download links (backend DownloadLinkController),
+ * per source and platform, with ready-made links to copy.
+ */
+function LinkClicksCard({ clicks }: { clicks: OverviewData['linkClicks'] }) {
+  return (
+    <SectionCard
+      title="Download links"
+      description="Put a /go/ link in a bio, post or ad: each tap is counted, then the phone goes to its store. An Android install from a link shows that source on the user; on iOS only the taps are known"
+    >
+      <div className="grid gap-4">
+        <div className="grid gap-1">
+          {['instagram', 'facebook', 'tiktok', 'youtube'].map((source) => (
+            <code key={source} className="w-fit rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+              {`${DOWNLOAD_LINK_BASE}/go/${source}`}
+            </code>
+          ))}
+          <p className="text-xs text-muted-foreground">
+            Any lowercase name works (/go/whatsapp, /go/influencer-asha). Add ?c=name to tell
+            campaigns apart: /go/instagram?c=dec-sale.
+          </p>
+        </div>
+        {!clicks ? (
+          <EmptyState title="Not live on this database yet">
+            The link_clicks migration hasn&apos;t been applied, or the backend with /go/ isn&apos;t
+            deployed.
+          </EmptyState>
+        ) : clicks.rows.length === 0 ? (
+          <EmptyState title="No taps yet">Share a /go/ link to start counting.</EmptyState>
+        ) : (
+          <BarList
+            unit={['tap', 'taps']}
+            data={clicks.rows.map((row) => ({
+              key: row.source,
+              label: (
+                <span
+                  title={`Android ${row.android} · iOS ${row.ios} · computer ${row.other} · last ${clicks.recentDays} days ${row.recent}`}
+                >
+                  {isUserSource(row.source) ? USER_SOURCE_LABELS[row.source] : row.source}
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    Android {formatNumber(row.android)} · iOS {formatNumber(row.ios)}
+                  </span>
+                </span>
+              ),
+              value: row.total,
+            }))}
+          />
+        )}
+      </div>
+    </SectionCard>
+  );
+}
+
+const NO_COUNTRY_TITLE =
+  'No device timezone yet (an account from before device info was recorded), or one that names no country, such as UTC';
+
+/**
+ * Where accounts installed the app: the country of the first install's device
+ * timezone (location.ts). iOS and Android alike; no GPS, no IP.
+ */
+function InstallCountriesCard({ countries }: { countries: OverviewData['installCountries'] }) {
+  const [pick, setPick] = useState<'users' | 'recent'>('users');
+  const bars = countries.rows
+    .filter((row) => row[pick] > 0)
+    .map((row) => ({
+      key: row.country ?? 'none',
+      label: (
+        <Link
+          href={`/users?country=${row.country ?? 'none'}`}
+          className="hover:underline"
+          title={row.country === null ? NO_COUNTRY_TITLE : undefined}
+        >
+          {row.country ? `${countryFlag(row.country)} ${countryName(row.country)}` : 'Unknown'}
+        </Link>
+      ),
+      value: row[pick],
+    }))
+    .sort((a, b) => Number(a.key === 'none') - Number(b.key === 'none') || b.value - a.value);
+  return (
+    <SectionCard
+      title="Install location"
+      description={`${formatNumber(countries.total)} accounts · country from the device timezone at install, iOS and Android`}
+    >
+      {countries.total === 0 ? (
+        <EmptyState title="No accounts yet" />
+      ) : (
+        <div className="grid gap-4">
+          <div className="flex gap-1" role="group" aria-label="Accounts shown">
+            {(
+              [
+                ['users', 'All accounts'],
+                ['recent', `Signed up in the last ${countries.recentDays} days`],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={value}
+                size="sm"
+                variant={pick === value ? 'secondary' : 'ghost'}
+                aria-pressed={pick === value}
+                onClick={() => setPick(value)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          {bars.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No sign-ups in this window.</p>
+          ) : (
+            <BarList unit={['user', 'users']} data={bars} />
+          )}
         </div>
       )}
     </SectionCard>

@@ -37,6 +37,8 @@ import {
   formatNumber,
   formatPercent,
 } from '@/lib/format';
+import { countryFlag, installLocation } from '@/lib/location';
+import { USER_SOURCE_LABELS, userSource } from '@/lib/user-source';
 import type { UserPageData } from '@/lib/loaders';
 import {
   parseUserDetailParams,
@@ -391,6 +393,12 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
             />
           </SectionCard>
 
+          <SourceCard
+            installSource={user.installSource}
+            platform={latestDevice?.platform ?? null}
+            installTimezone={user.profile.install_timezone}
+          />
+
           <SectionCard title="Notifications">
             <KeyValues
               items={[
@@ -584,6 +592,60 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
 
       <VoiceUsageCard voice={voice} timeZone={timeZone} now={now} />
     </>
+  );
+}
+
+/** Where she came from (user-source.ts) and the country she installed in (location.ts). */
+function SourceCard({
+  installSource,
+  platform,
+  installTimezone,
+}: {
+  installSource: User['installSource'];
+  platform: string | null;
+  installTimezone: string | null;
+}) {
+  const location = installLocation(installTimezone);
+  return (
+    <SectionCard
+      title="Source"
+      description="Where she came from (the Meta ad or /go/ link she installed through, Android only) and the country her phone was in"
+    >
+      <div className="grid gap-4">
+        <KeyValues
+          items={[
+            {
+              label: 'Source',
+              value: (() => {
+                const source = userSource(installSource.row?.app);
+                if (source)
+                  return <span className="font-medium">{USER_SOURCE_LABELS[source]}</span>;
+                return platform === 'ios'
+                  ? 'Unknown: the App Store passes no link on to the app'
+                  : 'Unknown: no install referrer';
+              })(),
+            },
+            {
+              label: 'Location',
+              value: location.country ? (
+                <span className="grid gap-0.5">
+                  <span className="font-medium">
+                    {countryFlag(location.country)} {location.countryName}
+                    {location.city ? ` · ${location.city} time` : ''}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    Device timezone at install: {location.timezone}. No GPS or IP: the country, not
+                    the city she lives in.
+                  </span>
+                </span>
+              ) : (
+                (location.timezone ?? 'Unknown: no device timezone recorded')
+              ),
+            },
+          ]}
+        />
+      </div>
+    </SectionCard>
   );
 }
 

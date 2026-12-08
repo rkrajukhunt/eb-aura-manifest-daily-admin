@@ -1,6 +1,8 @@
 import { isActionKey, type ActionKey } from './activity.ts';
 import { normalizeVersion, PLATFORM_FILTERS, type PlatformFilter } from './devices.ts';
+import { parseCountryFilter, type CountryFilter } from './location.ts';
 import { PLAN_STATUSES, type PlanStatus } from './plan.ts';
+import { USER_SOURCE_FILTERS, type UserSourceFilter } from './user-source.ts';
 
 /**
  * URL search params → validated filters. Everything the list and feed pages
@@ -130,6 +132,10 @@ export interface UserListParams {
   platform: PlatformFilter;
   /** Only users whose latest app version is below this one, e.g. "1.0.5" (#30). */
   appBelow: string | null;
+  /** ISO country she installed in (from the device timezone, location.ts); `none` = unknown. */
+  country: CountryFilter;
+  /** Where she came from: Facebook, Instagram, TikTok, … (user-source.ts); `none` = unknown. */
+  from: UserSourceFilter;
   page: number;
 }
 
@@ -142,6 +148,8 @@ export function parseUserListParams(raw: RawSearchParams): UserListParams {
     sort: oneOf(first(raw.sort), USER_SORTS, 'last_active'),
     platform: oneOf(first(raw.platform), PLATFORM_FILTERS, 'all'),
     appBelow: normalizeVersion(first(raw.below)),
+    country: parseCountryFilter(first(raw.country)),
+    from: oneOf(first(raw.from), USER_SOURCE_FILTERS, 'all'),
     page: pageNumber(first(raw.page)),
   };
 }
