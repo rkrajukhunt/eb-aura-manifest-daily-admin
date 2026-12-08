@@ -181,6 +181,8 @@ function Overview({ data }: { data: OverviewData }) {
         />
       </StatGrid>
 
+      <NewUsersCard daily={overview.daily} timeZone={timeZone} />
+
       <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard
           title="Active users by hour"
@@ -217,8 +219,6 @@ function Overview({ data }: { data: OverviewData }) {
           />
         </SectionCard>
       </div>
-
-      <NewUsersCard daily={overview.daily} timeZone={timeZone} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard
