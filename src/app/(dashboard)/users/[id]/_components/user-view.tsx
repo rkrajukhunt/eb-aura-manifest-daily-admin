@@ -69,11 +69,15 @@ const JOB_VARIANT: Record<string, 'secondary' | 'destructive' | 'outline' | 'def
 /**
  * The Aura project in RevenueCat (docs/setup/revenuecat-dashboard.md). A
  * customer link only: the dashboard asks for its own sign-in.
+ *
+ * RevenueCat moved the customer page under `/projects/<id>/customers/<app user
+ * id>`; the old `/customers/<project>/<id>` path now shows a "page has moved"
+ * notice (seen 2026-12-09). The app user id must be URI-encoded.
  */
 const REVENUECAT_PROJECT_ID = 'fe73bf71';
 
 function revenueCatCustomerUrl(appUserId: string): string {
-  return `https://app.revenuecat.com/customers/${REVENUECAT_PROJECT_ID}/${encodeURIComponent(appUserId)}`;
+  return `https://app.revenuecat.com/projects/${REVENUECAT_PROJECT_ID}/customers/${encodeURIComponent(appUserId)}`;
 }
 
 const PROVIDER_LABELS: Record<string, string> = {
