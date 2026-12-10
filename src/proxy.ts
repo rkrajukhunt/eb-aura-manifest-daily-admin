@@ -17,12 +17,35 @@ import { clerkConfig } from './lib/env';
 
 const dev = process.env.NODE_ENV !== 'production';
 
+/** The backend's origin, which serves the voice previews the Voices page plays. */
+function backendOrigin(): string[] {
+  try {
+    return process.env.ADMIN_API_URL ? [new URL(process.env.ADMIN_API_URL).origin] : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Where the Voices page may play audio from: our backend's previews, and
+ * ElevenLabs' own library samples for voices that have no preview of ours yet.
+ * Without this, default-src 'self' blocks every preview.
+ */
+const MEDIA_SRC = [
+  "'self'",
+  ...backendOrigin(),
+  'https://storage.googleapis.com',
+  'https://api.elevenlabs.io',
+  'https://api.us.elevenlabs.io',
+];
+
 const CSP_DIRECTIVES = {
   'default-src': ["'self'"],
   'script-src': ["'self'", "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])],
   'style-src': ["'self'", "'unsafe-inline'"],
   'img-src': ["'self'", 'data:'],
   'font-src': ["'self'"],
+  'media-src': MEDIA_SRC,
   'connect-src': ["'self'", ...(dev ? ['ws:', 'wss:'] : [])],
   'frame-ancestors': ["'none'"],
   'base-uri': ["'self'"],

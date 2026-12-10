@@ -1,6 +1,6 @@
 'use client';
 
-import { Loader2, Pause, Pencil, Play, Plus, RefreshCw } from 'lucide-react';
+import { ExternalLink, Loader2, Pause, Pencil, Play, Plus, RefreshCw } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
@@ -53,6 +53,16 @@ import {
   updateVoiceAction,
 } from './actions';
 
+/**
+ * What the play button plays: our preview when there is one, otherwise
+ * ElevenLabs' own library sample (a voice added off has no preview of ours
+ * until it is turned on). Null when there is nothing to play.
+ */
+function previewSrc(voice: AdminVoice, previewBase: string | null): string | null {
+  if (voice.previewPath && previewBase) return new URL(voice.previewPath, previewBase).toString();
+  return voice.librarySampleUrl ?? null;
+}
+
 /** The voices table: play, on/off, premium, edit, re-voice; and "Add voice". */
 export function VoicesView({
   voices,
@@ -69,14 +79,15 @@ export function VoicesView({
   const [playing, setPlaying] = useState<string | null>(null);
 
   const play = (voice: AdminVoice) => {
-    if (!previewBase || !voice.previewPath) return;
+    const src = previewSrc(voice, previewBase);
+    if (!src) return;
     if (playing === voice.key) {
       audio.current?.pause();
       setPlaying(null);
       return;
     }
     audio.current?.pause();
-    const player = new Audio(new URL(voice.previewPath, previewBase).toString());
+    const player = new Audio(src);
     player.onended = () => setPlaying(null);
     player.onerror = () => {
       setPlaying(null);
@@ -133,8 +144,13 @@ export function VoicesView({
                   <Button
                     size="icon-sm"
                     variant="outline"
-                    disabled={!voice.previewPath || !previewBase}
+                    disabled={!previewSrc(voice, previewBase)}
                     aria-label={playing === voice.key ? `Stop ${voice.name}` : `Play ${voice.name}`}
+                    title={
+                      voice.previewPath
+                        ? undefined
+                        : 'ElevenLabs’ own sample. Our preview is made when you turn the voice on.'
+                    }
                     onClick={() => play(voice)}
                   >
                     {playing === voice.key ? <Pause aria-hidden /> : <Play aria-hidden />}
@@ -154,7 +170,21 @@ export function VoicesView({
                   {voice.accent ? ` · ${voice.accent}` : ''}
                 </TableCell>
                 <TableCell>
-                  <code className="font-mono text-xs">{voice.providerVoiceId}</code>
+                  <div className="flex items-center gap-1.5">
+                    <code className="font-mono text-xs">{voice.providerVoiceId}</code>
+                    {voice.elevenLabsUrl ? (
+                      <a
+                        href={voice.elevenLabsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={`Open ${voice.name} on ElevenLabs`}
+                        title="Open on ElevenLabs"
+                      >
+                        <ExternalLink className="size-3.5" aria-hidden />
+                      </a>
+                    ) : null}
+                  </div>
                 </TableCell>
                 <TableCell className="text-center">
                   <Switch

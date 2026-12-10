@@ -51,6 +51,14 @@ export interface AdminVoice {
   voiceSettings: VoiceSettings;
   /** Backend path of the preview mp3 (public), or null when there is none. */
   previewPath: string | null;
+  /**
+   * ElevenLabs' own sample of the voice (absolute URL), sent when there is no
+   * preview of ours yet, e.g. a voice added off. Free to play. Older backends
+   * don't send it.
+   */
+  librarySampleUrl?: string | null;
+  /** The voice's page on ElevenLabs. Older backends don't send it. */
+  elevenLabsUrl?: string;
   updatedBy: string | null;
   updatedAt: string | null;
 }
