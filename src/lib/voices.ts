@@ -28,13 +28,14 @@ export interface VoiceSettings {
 }
 
 /**
- * Pace bounds and the house pace (backend PacedTtsProvider, 2026-12-07).
- * ElevenLabs' speed stops at 0.7 and barely moved real moments, so the
- * backend stretches the finished voice instead.
+ * Pace bounds and the house defaults (backend PR #137, 2026-12-15): voices
+ * speak with ElevenLabs' own defaults, speed 1, and play as spoken (pace 1,
+ * no stretch). A voice can still set its own.
  */
 export const PACE_MIN = 0.75;
 export const PACE_MAX = 1;
-export const DEFAULT_PACE = 0.85;
+export const DEFAULT_PACE = 1;
+export const DEFAULT_SPEED = 1;
 
 /** One voice as GET /v1/admin/voices returns it. */
 export interface AdminVoice {
@@ -146,14 +147,14 @@ export function parseVoiceForm(
     errors.sortOrder = 'A whole number from 0 to 10000 (lower shows first).';
   }
 
-  const speed = Number(values.speed ?? 0.9);
+  const speed = Number(values.speed ?? DEFAULT_SPEED);
   if (!Number.isFinite(speed) || speed < 0.7 || speed > 1.2) {
-    errors.speed = 'Between 0.7 and 1.2 (0.9 is Aura’s calm pace).';
+    errors.speed = `Between 0.7 and 1.2 (${DEFAULT_SPEED} is ElevenLabs’ default).`;
   }
 
   const pace = Number(values.pace ?? DEFAULT_PACE);
   if (!Number.isFinite(pace) || pace < PACE_MIN || pace > PACE_MAX) {
-    errors.pace = `Between ${PACE_MIN} and ${PACE_MAX} (${DEFAULT_PACE} is Aura’s pace, 1 is as spoken).`;
+    errors.pace = `Between ${PACE_MIN} and ${PACE_MAX} (1 is as spoken).`;
   }
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
