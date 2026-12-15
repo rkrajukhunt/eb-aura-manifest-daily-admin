@@ -36,6 +36,7 @@ import {
 } from '@/components/ui/table';
 import {
   DEFAULT_PACE,
+  DEFAULT_SPEED,
   GENDER_LABELS,
   GENDERS,
   PACE_MAX,
@@ -290,7 +291,7 @@ function VoiceDialog({
           providerVoiceId: '',
           active: true,
           sortOrder: nextOrder,
-          speed: 0.9,
+          speed: DEFAULT_SPEED,
           pace: DEFAULT_PACE,
         },
   );
@@ -417,7 +418,7 @@ function VoiceDialog({
           <FormField
             id="v-speed"
             label="Speed"
-            hint="ElevenLabs’ own, 0.7–1.2. Aura uses 0.9; it changes little."
+            hint="ElevenLabs’ own, 0.7–1.2. 1 is ElevenLabs’ default."
             error={errors.speed}
           >
             <Input
@@ -432,7 +433,7 @@ function VoiceDialog({
           <FormField
             id="v-pace"
             label="Pace"
-            hint={`Slows the finished voice, pitch kept. 1 = as spoken, ${DEFAULT_PACE} = Aura’s pace, ${PACE_MIN} = slowest.`}
+            hint={`Slows the finished voice, pitch kept. 1 = as spoken (the default), ${PACE_MIN} = slowest.`}
             error={errors.pace}
           >
             <Input
