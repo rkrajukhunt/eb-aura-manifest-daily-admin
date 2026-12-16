@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { parseVoiceForm, suggestKey, voicePatch, type AdminVoice } from './voices.ts';
+import {
+  isNeutral,
+  NEUTRAL_SETTINGS,
+  parseVoiceForm,
+  SETTING_HELP,
+  settingsOf,
+  suggestKey,
+  voicePatch,
+  type AdminVoice,
+} from './voices.ts';
 
 const good = {
   key: 'nova',
@@ -13,7 +22,11 @@ const good = {
   providerVoiceId: 'NovaVoiceId123',
   active: true,
   sortOrder: 90,
+  stability: 0.5,
+  similarityBoost: 0.75,
+  style: 0,
   speed: 0.9,
+  useSpeakerBoost: true,
   pace: 1,
 };
 
@@ -69,7 +82,7 @@ test('the patch carries only what changed', () => {
     gender: 'female',
     isDefault: false,
     voiceSettings: {
-      stability: 0.65,
+      stability: 0.5,
       similarityBoost: 0.75,
       style: 0,
       speed: 0.9,
@@ -95,4 +108,60 @@ test('the patch carries only what changed', () => {
   assert.deepEqual(voicePatch(paced, { ...input, gender: 'female', speed: 1, pace: 1 }), {
     voiceSettings: { speed: 1, pace: 1 },
   });
+});
+
+test('every setting defaults to ElevenLabs’ own when the form leaves it out', () => {
+  const {
+    stability: _s,
+    similarityBoost: _b,
+    style: _st,
+    speed: _sp,
+    useSpeakerBoost: _u,
+    pace: _p,
+    ...bare
+  } = good;
+  const parsed = parseVoiceForm(bare, 'create');
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) assert.deepEqual(settingsOf(parsed.value), NEUTRAL_SETTINGS);
+});
+
+test('refuses stability, similarity or style outside 0–1', () => {
+  for (const field of ['stability', 'similarityBoost', 'style'] as const) {
+    const parsed = parseVoiceForm({ ...good, [field]: 1.5 }, 'create');
+    assert.equal(parsed.ok, false);
+    if (!parsed.ok) assert.ok(parsed.errors[field]);
+  }
+});
+
+test('the patch carries any changed ElevenLabs setting', () => {
+  const before: AdminVoice = {
+    ...good,
+    gender: 'female',
+    isDefault: false,
+    voiceSettings: { ...NEUTRAL_SETTINGS },
+    previewPath: null,
+    updatedBy: null,
+    updatedAt: null,
+  };
+  const { key: _key, ...input } = good;
+  const neutralInput = { ...input, gender: 'female' as const, ...NEUTRAL_SETTINGS };
+  assert.deepEqual(voicePatch(before, neutralInput), {});
+  assert.deepEqual(voicePatch(before, { ...neutralInput, stability: 0.7, useSpeakerBoost: false }), {
+    voiceSettings: { stability: 0.7, useSpeakerBoost: false },
+  });
+});
+
+test('isNeutral is true only on ElevenLabs’ defaults with no slow-down', () => {
+  assert.equal(isNeutral(NEUTRAL_SETTINGS), true);
+  const { pace: _pace, ...noPace } = NEUTRAL_SETTINGS;
+  assert.equal(isNeutral(noPace), true);
+  assert.equal(isNeutral({ ...NEUTRAL_SETTINGS, speed: 0.9 }), false);
+  assert.equal(isNeutral({ ...NEUTRAL_SETTINGS, pace: 0.85 }), false);
+});
+
+test('every setting explains what it changes and what up and down do', () => {
+  for (const help of Object.values(SETTING_HELP)) {
+    assert.ok(help.what.length > 10 && help.higher.length > 5 && help.lower.length > 5);
+    assert.ok(help.min < help.max);
+  }
 });

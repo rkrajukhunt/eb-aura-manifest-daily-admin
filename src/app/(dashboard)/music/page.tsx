@@ -7,11 +7,14 @@ import {
   adminApiBaseUrl,
   adminApiHost,
   adminApiState,
+  getAmbientMusic,
   listBeds,
+  type AmbientMusicLevel,
 } from '@/lib/admin-api';
 import { requireAdmin } from '@/lib/auth';
 import type { AdminBed } from '@/lib/music';
 
+import { MusicLevel } from './music-level';
 import { MusicView } from './music-view';
 
 export const metadata: Metadata = { title: 'Music' };
@@ -42,9 +45,15 @@ export default async function MusicPage() {
   }
 
   let beds: AdminBed[] | null = null;
+  let level: AmbientMusicLevel | null = null;
   let problem: string | null = null;
   try {
-    beds = (await listBeds()).beds;
+    // The level is newer than the track list: an older backend has no
+    // endpoint for it, and the tracks still show.
+    [beds, level] = await Promise.all([
+      listBeds().then((r) => r.beds),
+      getAmbientMusic().catch(() => null),
+    ]);
   } catch (error) {
     problem =
       error instanceof AdminApiError
@@ -55,6 +64,7 @@ export default async function MusicPage() {
   return (
     <PageBody>
       {header}
+      {level ? <MusicLevel level={level} /> : null}
       {beds ? (
         <MusicView beds={beds} audioBase={adminApiBaseUrl()} />
       ) : (

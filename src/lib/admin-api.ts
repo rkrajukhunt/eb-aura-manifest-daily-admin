@@ -60,7 +60,11 @@ export function adminApiHost(): string | null {
   }
 }
 
-async function call<T>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT',
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const config = adminApiConfig();
   if (!config.ok || !config.value.ADMIN_API_URL || !config.value.ADMIN_API_SECRET) {
     throw new AdminApiError('The admin API is not configured.', 0, 'not_configured');
@@ -161,6 +165,11 @@ export function regenerateVoicePreview(key: string, actor: string): Promise<Admi
   return call('POST', `voices/${encodeURIComponent(key)}/preview`, { actor });
 }
 
+/** Makes this voice the default: the voice of everyone who has not chosen one. */
+export function makeDefaultVoice(key: string, actor: string): Promise<AdminVoice> {
+  return call('POST', `voices/${encodeURIComponent(key)}/default`, { actor });
+}
+
 /** The backend's base URL, for playing the public preview mp3s. Not secret. */
 export function adminApiBaseUrl(): string | null {
   const config = adminApiConfig();
@@ -174,6 +183,22 @@ export function listBeds(): Promise<{ beds: AdminBed[] }> {
 
 export function updateBed(key: string, patch: Record<string, unknown>): Promise<AdminBed> {
   return call('PATCH', `ambient-beds/${encodeURIComponent(key)}`, patch);
+}
+
+/** How loud the music is under the voice, in percent (Music page). */
+export interface AmbientMusicLevel {
+  volume: number;
+  defaultVolume: number;
+  min: number;
+  max: number;
+}
+
+export function getAmbientMusic(): Promise<AmbientMusicLevel> {
+  return call('GET', 'ambient-music');
+}
+
+export function setAmbientMusicVolume(volume: number, actor: string): Promise<{ volume: number }> {
+  return call('PUT', 'ambient-music/volume', { volume, actor });
 }
 
 /** What a "Sync now" wrote: rows per source, or null when that sync was already running. */

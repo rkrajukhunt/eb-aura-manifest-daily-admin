@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 
-import { AdminApiError, updateBed } from '@/lib/admin-api';
+import { AdminApiError, setAmbientMusicVolume, updateBed } from '@/lib/admin-api';
 import { adminIdentity, requireAdmin } from '@/lib/auth';
 import { cleanList, DAY_PARTS, isBedKey, TONES, type AdminBed } from '@/lib/music';
 
@@ -63,5 +63,27 @@ export async function setBedFitAction(
     return { ok: true, message: `Saved when ${bed.name} plays. ${LIVE_SOON}`, bed };
   } catch (error) {
     return failure(error);
+  }
+}
+
+/** How loud the music is under the voice, in percent. New moments only. */
+export async function setMusicVolumeAction(
+  volume: number,
+): Promise<{ ok: true; message: string; volume: number } | { ok: false; message: string }> {
+  await requireAdmin();
+  if (!Number.isInteger(volume) || volume < 5 || volume > 100) {
+    return { ok: false, message: 'Pick a whole number from 5 to 100.' };
+  }
+  try {
+    const saved = await setAmbientMusicVolume(volume, await actor());
+    revalidatePath('/music');
+    return {
+      ok: true,
+      message: `Music level set to ${saved.volume}%. New moments use it now; moments already made keep their mix.`,
+      volume: saved.volume,
+    };
+  } catch (error) {
+    const result = failure(error);
+    return { ok: false, message: result.ok ? 'Saved.' : result.message };
   }
 }
