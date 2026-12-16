@@ -114,6 +114,9 @@ export type OnboardingFilter = (typeof ONBOARDING_FILTERS)[number];
 export const USER_SORTS = ['last_active', 'newest', 'oldest', 'name', 'app_version'] as const;
 export type UserSort = (typeof USER_SORTS)[number];
 
+/** The Users table opens on the newest sign-ups; "Last active" is one click away. */
+export const DEFAULT_USER_SORT: UserSort = 'newest';
+
 export const USER_SORT_LABELS: Record<UserSort, string> = {
   last_active: 'Last active',
   newest: 'Newest sign-ups',
@@ -145,7 +148,7 @@ export function parseUserListParams(raw: RawSearchParams): UserListParams {
     active: oneOf(first(raw.active), ACTIVE_WINDOWS, 'all'),
     plan: oneOf(first(raw.plan), ['all', ...PLAN_STATUSES] as const, 'all'),
     onboarding: oneOf(first(raw.onboarding), ONBOARDING_FILTERS, 'all'),
-    sort: oneOf(first(raw.sort), USER_SORTS, 'last_active'),
+    sort: oneOf(first(raw.sort), USER_SORTS, DEFAULT_USER_SORT),
     platform: oneOf(first(raw.platform), PLATFORM_FILTERS, 'all'),
     appBelow: normalizeVersion(first(raw.below)),
     country: parseCountryFilter(first(raw.country)),

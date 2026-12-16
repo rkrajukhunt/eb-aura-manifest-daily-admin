@@ -24,6 +24,7 @@ import { COUNTRY_CODES, countryFlag, countryName, installLocation } from '@/lib/
 import {
   ACTIVE_WINDOW_LABELS,
   ACTIVE_WINDOWS,
+  DEFAULT_USER_SORT,
   parseUserListParams,
   USER_SORT_LABELS,
   USER_SORTS,
@@ -134,8 +135,8 @@ export function UsersView() {
     const next = typeof updater === 'function' ? updater(sorting) : updater;
     const first = next[0];
     // Every column sorts one way only (SQL has one order per sort), except sign-up date.
-    const sort = first ? sortFor(first.id, first.desc) : 'last_active';
-    update({ sort: unlessDefault(sort, 'last_active') });
+    const sort = first ? sortFor(first.id, first.desc) : DEFAULT_USER_SORT;
+    update({ sort: unlessDefault(sort, DEFAULT_USER_SORT) });
   };
 
   return (
@@ -233,7 +234,7 @@ export function UsersView() {
             label="Sort"
             value={params.sort}
             options={USER_SORTS.map((sort) => ({ value: sort, label: USER_SORT_LABELS[sort] }))}
-            onChange={(value) => update({ sort: unlessDefault(value, 'last_active') })}
+            onChange={(value) => update({ sort: unlessDefault(value, DEFAULT_USER_SORT) })}
           />
           {filtered ? (
             <Button
