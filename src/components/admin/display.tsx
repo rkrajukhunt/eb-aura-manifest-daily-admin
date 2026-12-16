@@ -8,6 +8,7 @@ import { PLAN_LABELS, type PlanStatus } from '@/lib/plan';
 import { cn } from '@/lib/utils';
 
 import { Avatar } from './avatar';
+import { CopyButton } from './copy-button';
 
 /** Relative time, with the exact moment (in the admin's zone) on hover. */
 export function Time({
@@ -76,23 +77,42 @@ export function UserCell({
       </span>
     );
   }
+  const href = `/users/${id}`;
+  // The email sits outside the link so it can be selected and copied.
   return (
-    <Link href={`/users/${id}`} className="group flex min-w-0 items-center gap-2">
-      <Avatar name={name} email={email} />
+    <span className="flex min-w-0 items-center gap-2">
+      <Link href={href} tabIndex={-1} aria-hidden className="shrink-0">
+        <Avatar name={name} email={email} />
+      </Link>
       <span className="grid min-w-0 leading-tight">
-        <span className="flex items-center gap-1.5 truncate font-medium group-hover:underline">
+        <Link
+          href={href}
+          className="flex items-center gap-1.5 truncate font-medium hover:underline"
+        >
           {name?.trim() || <span className="text-muted-foreground">No name</span>}
           {anonymous ? (
             <Badge variant="outline" title="Legacy anonymous account">
               anon
             </Badge>
           ) : null}
-        </span>
-        <span className="truncate text-xs text-muted-foreground">
-          {email ?? <span className="font-mono">{id.slice(0, 8)}</span>}
+        </Link>
+        <span className="group/email flex min-w-0 items-center gap-0.5 text-xs text-muted-foreground">
+          {email ? (
+            <>
+              <span className="truncate select-text">{email}</span>
+              <CopyButton
+                value={email}
+                label="Copy email"
+                iconOnly
+                className="shrink-0 opacity-0 group-hover/email:opacity-100 focus-visible:opacity-100"
+              />
+            </>
+          ) : (
+            <span className="font-mono select-text">{id.slice(0, 8)}</span>
+          )}
         </span>
       </span>
-    </Link>
+    </span>
   );
 }
 
