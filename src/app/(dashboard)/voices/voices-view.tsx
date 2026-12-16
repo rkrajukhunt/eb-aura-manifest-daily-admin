@@ -1,6 +1,16 @@
 'use client';
 
-import { ExternalLink, Loader2, Pause, Pencil, Play, Plus, RefreshCw } from 'lucide-react';
+import {
+  ExternalLink,
+  Loader2,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Star,
+} from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
 import { toast } from 'sonner';
@@ -35,13 +45,14 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
-  DEFAULT_PACE,
-  DEFAULT_SPEED,
   GENDER_LABELS,
   GENDERS,
-  PACE_MAX,
-  PACE_MIN,
+  isNeutral,
+  NEUTRAL_SETTINGS,
+  SETTING_HELP,
+  SPEAKER_BOOST_HELP,
   suggestKey,
+  type NumericSetting,
   type AdminVoice,
   type VoiceField,
   type VoiceFormValues,
@@ -49,7 +60,9 @@ import {
 
 import {
   createVoiceAction,
+  makeDefaultVoiceAction,
   regeneratePreviewAction,
+  resetVoiceSettingsAction,
   toggleVoiceAction,
   updateVoiceAction,
 } from './actions';
@@ -118,7 +131,7 @@ export function VoicesView({
       <SectionCard
         flush
         title={`${voices.length} voices · ${activeCount} on`}
-        description="Turning a voice off never breaks anyone: people who picked it hear the default voice until it’s back on. Voices are never deleted."
+        description="The default voice (★) is what everyone who hasn’t picked a voice hears; use the star to change it. Turning a voice off never breaks anyone: people who picked it hear the default voice until it’s back on. Voices are never deleted."
         action={
           <Button size="sm" onClick={() => setEditing('new')}>
             <Plus aria-hidden /> Add voice
@@ -135,7 +148,7 @@ export function VoicesView({
               <TableHead className="text-center">On</TableHead>
               <TableHead className="text-center">Premium</TableHead>
               <TableHead className="text-right">Order</TableHead>
-              <TableHead className="w-24" />
+              <TableHead className="w-32" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -161,6 +174,14 @@ export function VoicesView({
                   <div className="flex items-center gap-2 font-medium">
                     {voice.name}
                     {voice.isDefault ? <Badge variant="secondary">Default</Badge> : null}
+                    {isNeutral(voice.voiceSettings) ? null : (
+                      <Badge
+                        variant="outline"
+                        title="This voice has its own sound settings. Edit it to see them, or reset it to ElevenLabs’ defaults."
+                      >
+                        Own settings
+                      </Badge>
+                    )}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {voice.tagline || '—'} · <code className="font-mono">{voice.key}</code>
@@ -210,6 +231,37 @@ export function VoicesView({
                 <TableCell className="text-right tabular-nums">{voice.sortOrder}</TableCell>
                 <TableCell>
                   <div className="flex justify-end gap-1">
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={
+                        voice.isDefault
+                          ? `${voice.name} is the default voice`
+                          : `Make ${voice.name} the default voice`
+                      }
+                      title={
+                        voice.isDefault
+                          ? 'The default voice: everyone who hasn’t picked a voice hears it.'
+                          : !voice.active
+                            ? 'Turn the voice on before making it the default.'
+                            : voice.premium
+                              ? 'Make the voice free first: free users hear the default voice.'
+                              : 'Make this the default voice for everyone who hasn’t picked one.'
+                      }
+                      disabled={busy !== null || voice.isDefault || !voice.active || voice.premium}
+                      onClick={() =>
+                        run(`${voice.key}:default`, () => makeDefaultVoiceAction(voice.key))
+                      }
+                    >
+                      {busy === `${voice.key}:default` ? (
+                        <Loader2 className="animate-spin" aria-hidden />
+                      ) : (
+                        <Star
+                          className={voice.isDefault ? 'fill-current' : undefined}
+                          aria-hidden
+                        />
+                      )}
+                    </Button>
                     <Button
                       size="icon-sm"
                       variant="ghost"
@@ -278,8 +330,8 @@ function VoiceDialog({
           providerVoiceId: voice.providerVoiceId,
           active: voice.active,
           sortOrder: voice.sortOrder,
-          speed: voice.voiceSettings.speed,
-          pace: voice.voiceSettings.pace ?? DEFAULT_PACE,
+          ...NEUTRAL_SETTINGS,
+          ...voice.voiceSettings,
         }
       : {
           key: '',
@@ -291,8 +343,7 @@ function VoiceDialog({
           providerVoiceId: '',
           active: true,
           sortOrder: nextOrder,
-          speed: DEFAULT_SPEED,
-          pace: DEFAULT_PACE,
+          ...NEUTRAL_SETTINGS,
         },
   );
   const [keyTouched, setKeyTouched] = useState(false);
@@ -324,21 +375,44 @@ function VoiceDialog({
     }
   };
 
+  const current = voice ? { ...NEUTRAL_SETTINGS, ...voice.voiceSettings } : NEUTRAL_SETTINGS;
   const soundChanges =
     !creating &&
     (values.providerVoiceId !== voice.providerVoiceId ||
-      Number(values.speed) !== voice.voiceSettings.speed ||
-      Number(values.pace) !== (voice.voiceSettings.pace ?? DEFAULT_PACE));
+      Boolean(values.useSpeakerBoost) !== current.useSpeakerBoost ||
+      (Object.keys(SETTING_HELP) as NumericSetting[]).some(
+        (field) => Number(values[field]) !== current[field],
+      ));
+
+  const [resetting, setResetting] = useState(false);
+  const resetToNeutral = async () => {
+    if (!voice) {
+      setValues((v) => ({ ...v, ...NEUTRAL_SETTINGS }));
+      return;
+    }
+    setResetting(true);
+    try {
+      const result = await resetVoiceSettingsAction(voice.key);
+      if (result.ok) {
+        toast.success(result.message);
+        onClose(true);
+      } else {
+        toast.error(result.message);
+      }
+    } finally {
+      setResetting(false);
+    }
+  };
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose(false)}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{creating ? 'Add a voice' : `Edit ${voice.name}`}</DialogTitle>
           <DialogDescription>
             {creating
               ? 'Find a voice in the ElevenLabs voice library, add it to your ElevenLabs account, and paste its Voice ID. Saving speaks a short preview on ElevenLabs, which also proves it works on our plan.'
-              : 'Name, tagline and switches save at once. A new Voice ID, speed or pace re-speaks the preview on ElevenLabs first.'}
+              : 'Name, tagline and switches save at once. A new Voice ID or any sound setting re-speaks the preview on ElevenLabs first.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -415,36 +489,6 @@ function VoiceDialog({
               onChange={(e) => set('providerVoiceId', e.target.value)}
             />
           </FormField>
-          <FormField
-            id="v-speed"
-            label="Speed"
-            hint="ElevenLabs’ own, 0.7–1.2. 1 is ElevenLabs’ default."
-            error={errors.speed}
-          >
-            <Input
-              type="number"
-              step="0.05"
-              min="0.7"
-              max="1.2"
-              value={String(values.speed ?? '')}
-              onChange={(e) => set('speed', e.target.value)}
-            />
-          </FormField>
-          <FormField
-            id="v-pace"
-            label="Pace"
-            hint={`Slows the finished voice, pitch kept. 1 = as spoken (the default), ${PACE_MIN} = slowest.`}
-            error={errors.pace}
-          >
-            <Input
-              type="number"
-              step="0.05"
-              min={String(PACE_MIN)}
-              max={String(PACE_MAX)}
-              value={String(values.pace ?? '')}
-              onChange={(e) => set('pace', e.target.value)}
-            />
-          </FormField>
           <FormField id="v-order" label="Order" hint="Lower shows first." error={errors.sortOrder}>
             <Input
               type="number"
@@ -471,6 +515,24 @@ function VoiceDialog({
           </label>
         </div>
 
+        <SoundSettings
+          values={values}
+          errors={errors}
+          onChange={(field, value) => set(field, value)}
+          neutral={isNeutral({
+            stability: Number(values.stability),
+            similarityBoost: Number(values.similarityBoost),
+            style: Number(values.style),
+            speed: Number(values.speed),
+            useSpeakerBoost: Boolean(values.useSpeakerBoost),
+            pace: Number(values.pace),
+          })}
+          resetting={resetting}
+          disabled={saving}
+          onReset={resetToNeutral}
+          storedNeutral={voice ? isNeutral(voice.voiceSettings) : true}
+        />
+
         <DialogFooter>
           <Button variant="outline" disabled={saving} onClick={() => onClose(false)}>
             Cancel
@@ -486,5 +548,116 @@ function VoiceDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/**
+ * The voice's sound: every ElevenLabs setting plus Aura's pace, each with what
+ * it changes and what raising or lowering it does (owner, 2026-12-16). The
+ * reset puts the voice back on ElevenLabs' own defaults: neutral, as
+ * ElevenLabs gives it.
+ */
+function SoundSettings({
+  values,
+  errors,
+  onChange,
+  neutral,
+  storedNeutral,
+  resetting,
+  disabled,
+  onReset,
+}: {
+  values: VoiceFormValues;
+  errors: Partial<Record<VoiceField, string>>;
+  onChange: (field: VoiceField, value: string | boolean) => void;
+  neutral: boolean;
+  storedNeutral: boolean;
+  resetting: boolean;
+  disabled: boolean;
+  onReset: () => void;
+}) {
+  return (
+    <section className="grid gap-3 rounded-md border p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="grid gap-1">
+          <h3 className="text-sm font-medium">Sound</h3>
+          <p className="text-xs text-muted-foreground">
+            {neutral
+              ? 'Neutral: ElevenLabs’ own settings, the voice exactly as ElevenLabs gives it.'
+              : 'Changed from ElevenLabs’ own settings. Leave these alone for the neutral voice.'}
+          </p>
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={disabled || resetting || (neutral && storedNeutral)}
+          onClick={onReset}
+          title="Back to ElevenLabs’ defaults: stability 0.5, similarity 0.75, style 0, speed 1, speaker boost on, pace 1."
+        >
+          {resetting ? (
+            <Loader2 className="animate-spin" aria-hidden />
+          ) : (
+            <RotateCcw aria-hidden />
+          )}
+          Reset to ElevenLabs default
+        </Button>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        {(Object.keys(SETTING_HELP) as NumericSetting[]).map((field) => {
+          const help = SETTING_HELP[field];
+          return (
+            <FormField
+              key={field}
+              id={`v-${field}`}
+              label={
+                <span>
+                  {help.label}{' '}
+                  <span className="font-normal text-muted-foreground">
+                    ({help.min}–{help.max}, default {NEUTRAL_SETTINGS[field]})
+                  </span>
+                </span>
+              }
+              hint={
+                <span className="grid gap-0.5">
+                  <span>{help.what}</span>
+                  <span>
+                    <strong className="font-medium text-foreground">↑ Higher:</strong> {help.higher}
+                  </span>
+                  <span>
+                    <strong className="font-medium text-foreground">↓ Lower:</strong> {help.lower}
+                  </span>
+                </span>
+              }
+              error={errors[field]}
+            >
+              <Input
+                type="number"
+                step={String(help.step)}
+                min={String(help.min)}
+                max={String(help.max)}
+                value={String(values[field] ?? '')}
+                onChange={(e) => onChange(field, e.target.value)}
+              />
+            </FormField>
+          );
+        })}
+        <div className="grid content-start gap-2 rounded-md border p-3 text-sm">
+          <label className="flex items-center justify-between gap-3 font-medium">
+            {SPEAKER_BOOST_HELP.label}{' '}
+            <Switch
+              checked={Boolean(values.useSpeakerBoost)}
+              onCheckedChange={(on) => onChange('useSpeakerBoost', on)}
+            />
+          </label>
+          <span className="grid gap-0.5 text-xs text-muted-foreground">
+            <span>{SPEAKER_BOOST_HELP.what}</span>
+            <span>{SPEAKER_BOOST_HELP.on}</span>
+            <span>{SPEAKER_BOOST_HELP.off}</span>
+          </span>
+        </div>
+      </div>
+    </section>
   );
 }

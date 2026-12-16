@@ -6,6 +6,7 @@ import {
   AdminApiError,
   createVoice,
   listVoices,
+  makeDefaultVoice,
   regenerateVoicePreview,
   updateVoice,
 } from '@/lib/admin-api';
@@ -13,6 +14,7 @@ import { adminIdentity, requireAdmin } from '@/lib/auth';
 import {
   KEY_PATTERN,
   parseVoiceForm,
+  settingsOf,
   voicePatch,
   type AdminVoice,
   type VoiceField,
@@ -55,11 +57,19 @@ export async function createVoiceAction(values: VoiceFormValues): Promise<VoiceA
   await requireAdmin();
   const parsed = parseVoiceForm(values, 'create');
   if (!parsed.ok) return fail('Fix the highlighted fields and save again.', parsed.errors);
-  const { speed, pace, ...rest } = parsed.value;
+  const {
+    stability: _stability,
+    similarityBoost: _similarityBoost,
+    style: _style,
+    speed: _speed,
+    useSpeakerBoost: _useSpeakerBoost,
+    pace: _pace,
+    ...rest
+  } = parsed.value;
   try {
     const voice = await createVoice({
       ...rest,
-      voiceSettings: { speed, pace },
+      voiceSettings: settingsOf(parsed.value),
       actor: await actor(),
     });
     revalidatePath('/voices');
@@ -128,6 +138,45 @@ export async function regeneratePreviewAction(key: string): Promise<VoiceActionR
     const voice = await regenerateVoicePreview(key, await actor());
     revalidatePath('/voices');
     return { ok: true, message: `New preview for ${voice.name}.`, errors: {}, voice };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/**
+ * Makes a voice the default: everyone who has not chosen a voice hears it in
+ * their next moments. Users who chose a voice keep theirs.
+ */
+export async function makeDefaultVoiceAction(key: string): Promise<VoiceActionResult> {
+  await requireAdmin();
+  if (!KEY_PATTERN.test(key)) return fail('Reload the page.');
+  try {
+    const voice = await makeDefaultVoice(key, await actor());
+    revalidatePath('/voices');
+    return {
+      ok: true,
+      message: `${voice.name} is now the default voice: everyone who hasn’t picked a voice hears it in new moments. ${LIVE_SOON}`,
+      errors: {},
+      voice,
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Puts a voice back on ElevenLabs' own settings (speed 1, no slow-down). Re-speaks the preview. */
+export async function resetVoiceSettingsAction(key: string): Promise<VoiceActionResult> {
+  await requireAdmin();
+  if (!KEY_PATTERN.test(key)) return fail('Reload the page.');
+  try {
+    const voice = await updateVoice(key, { voiceSettings: null, actor: await actor() });
+    revalidatePath('/voices');
+    return {
+      ok: true,
+      message: `${voice.name} is back on ElevenLabs’ own settings. ${LIVE_SOON}`,
+      errors: {},
+      voice,
+    };
   } catch (error) {
     return failure(error);
   }
