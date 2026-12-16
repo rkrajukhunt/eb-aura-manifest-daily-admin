@@ -1,6 +1,6 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 
-import type { UserListParams } from '@/lib/params';
+import { DEFAULT_USER_SORT, type UserListParams } from '@/lib/params';
 import type { UserList } from '@/lib/queries';
 
 import { fetchJson } from './fetch-json';
@@ -12,7 +12,7 @@ export function userListUrl(params: UserListParams): Record<string, string | num
     active: params.active === 'all' ? undefined : params.active,
     plan: params.plan === 'all' ? undefined : params.plan,
     onboarding: params.onboarding === 'all' ? undefined : params.onboarding,
-    sort: params.sort === 'last_active' ? undefined : params.sort,
+    sort: params.sort === DEFAULT_USER_SORT ? undefined : params.sort,
     platform: params.platform === 'all' ? undefined : params.platform,
     below: params.appBelow ?? undefined,
     country: params.country === 'all' ? undefined : params.country,

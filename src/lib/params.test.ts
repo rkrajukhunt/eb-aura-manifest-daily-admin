@@ -24,7 +24,7 @@ describe('parseUserListParams', () => {
       active: 'all',
       plan: 'all',
       onboarding: 'all',
-      sort: 'last_active',
+      sort: 'newest',
       platform: 'all',
       appBelow: null,
       country: 'all',
@@ -39,7 +39,7 @@ describe('parseUserListParams', () => {
       active: '24h',
       plan: 'trial',
       onboarding: 'incomplete',
-      sort: 'newest',
+      sort: 'last_active',
       platform: 'android',
       below: 'v1.0.5',
       country: 'in',
@@ -51,7 +51,7 @@ describe('parseUserListParams', () => {
       active: '24h',
       plan: 'trial',
       onboarding: 'incomplete',
-      sort: 'newest',
+      sort: 'last_active',
       platform: 'android',
       appBelow: '1.0.5',
       country: 'IN',
@@ -69,7 +69,7 @@ describe('parseUserListParams', () => {
     });
     assert.equal(p.active, 'all');
     assert.equal(p.plan, 'all');
-    assert.equal(p.sort, 'last_active');
+    assert.equal(p.sort, 'newest');
     assert.equal(p.page, 1);
     assert.equal(parseUserListParams({ platform: 'web' }).platform, 'all');
     assert.equal(parseUserListParams({ platform: 'none' }).platform, 'none');
