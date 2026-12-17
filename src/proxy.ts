@@ -39,6 +39,14 @@ const MEDIA_SRC = [
   'https://api.us.elevenlabs.io',
 ];
 
+/**
+ * Supabase Storage, for the one thing the browser does there directly: PUT a
+ * file to the one-time signed upload link the backend hands out (Library
+ * uploads). The dashboard has no Supabase URL of its own, so this allows the
+ * hosted project domain rather than one project.
+ */
+const SUPABASE_STORAGE = 'https://*.supabase.co';
+
 const CSP_DIRECTIVES = {
   'default-src': ["'self'"],
   'script-src': ["'self'", "'unsafe-inline'", ...(dev ? ["'unsafe-eval'"] : [])],
@@ -46,7 +54,7 @@ const CSP_DIRECTIVES = {
   'img-src': ["'self'", 'data:'],
   'font-src': ["'self'"],
   'media-src': MEDIA_SRC,
-  'connect-src': ["'self'", ...(dev ? ['ws:', 'wss:'] : [])],
+  'connect-src': ["'self'", SUPABASE_STORAGE, ...(dev ? ['ws:', 'wss:'] : [])],
   'frame-ancestors': ["'none'"],
   'base-uri': ["'self'"],
   'form-action': ["'self'"],

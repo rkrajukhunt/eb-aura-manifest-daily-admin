@@ -23,6 +23,7 @@ import {
   type CollectionFormValues,
   type TrackField,
 } from '@/lib/library';
+import { isBedKey } from '@/lib/music';
 
 /**
  * Server Functions for the Library page. Each checks the admin session, then
@@ -108,16 +109,22 @@ export async function addScriptTrackAction(
   title: string,
   script: string,
   voiceKey: string,
+  /** The music under the voice; empty = the default music. */
+  bedKey: string,
 ): Promise<LibraryResult<TrackField>> {
   await requireAdmin();
   if (!isUuid(collectionId)) return fail(RELOAD);
   const parsed = parseScriptTrack(title, script);
   if (!parsed.ok) return fail('Fix the highlighted fields and save again.', parsed.errors);
+  if (bedKey !== '' && !isBedKey(bedKey)) {
+    return fail('Pick the music again.', { bed: 'Pick a track from the list.' });
+  }
   try {
     const track = await addScriptTrack(collectionId, {
       title: title.trim(),
       script: script.trim(),
       ...(voiceKey ? { voiceKey } : {}),
+      ...(bedKey ? { bedKey } : {}),
       actor: await actor(),
     });
     revalidatePath('/library');

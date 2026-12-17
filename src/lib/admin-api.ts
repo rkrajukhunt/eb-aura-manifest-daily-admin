@@ -230,10 +230,14 @@ export function updateCollection(
   return call('PATCH', `library/collections/${encodeURIComponent(id)}`, patch);
 }
 
-/** The backend voices the script on ElevenLabs before answering: allow tens of seconds. */
+/**
+ * The backend voices the script on ElevenLabs and mixes music under it (the
+ * `bedKey` track, or the default music when omitted) before answering: allow
+ * tens of seconds.
+ */
 export function addScriptTrack(
   collectionId: string,
-  input: { title: string; script: string; voiceKey?: string; actor: string },
+  input: { title: string; script: string; voiceKey?: string; bedKey?: string; actor: string },
 ): Promise<AdminTrack> {
   return call(
     'POST',

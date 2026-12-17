@@ -35,6 +35,8 @@ export interface AdminTrack {
   source: 'tts' | 'upload';
   script: string | null;
   voiceKey: string | null;
+  /** The music mixed under a script track; null = the default music (or an upload). */
+  bedKey: string | null;
   status: TrackStatus;
   error: string | null;
   durationMs: number | null;
@@ -131,7 +133,7 @@ export function parseCollectionForm(
   };
 }
 
-export type TrackField = 'title' | 'script' | 'file';
+export type TrackField = 'title' | 'script' | 'file' | 'bed';
 
 /** A script must be at least a sentence and fit one ElevenLabs request. */
 export function parseScriptTrack(

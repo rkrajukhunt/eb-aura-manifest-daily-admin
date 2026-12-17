@@ -6,11 +6,13 @@ import {
   AdminApiError,
   adminApiHost,
   adminApiState,
+  listBeds,
   listLibrary,
   listVoices,
 } from '@/lib/admin-api';
 import { requireAdmin } from '@/lib/auth';
 import type { AdminCollection } from '@/lib/library';
+import { musicBedOptions, type BedOption } from '@/lib/music';
 
 import { LibraryView } from './library-view';
 
@@ -43,10 +45,20 @@ export default async function LibraryPage() {
 
   let collections: AdminCollection[] | null = null;
   let voices: { key: string; name: string; isDefault: boolean }[] = [];
+  let beds: BedOption[] = [];
+  let bedNames: Record<string, string> = {};
   let problem: string | null = null;
   try {
-    const [library, catalog] = await Promise.all([listLibrary(), listVoices()]);
+    // Without the music list the page still works: scripts get the default music.
+    const [library, catalog, music] = await Promise.all([
+      listLibrary(),
+      listVoices(),
+      listBeds().catch(() => ({ beds: [] })),
+    ]);
     collections = library.collections;
+    beds = musicBedOptions(music.beds);
+    // Every track's name, on or off, so older script tracks still show theirs.
+    bedNames = Object.fromEntries(music.beds.map((b) => [b.key, b.name]));
     voices = catalog.voices
       .filter((v) => v.active)
       .map((v) => ({ key: v.key, name: v.name, isDefault: v.isDefault }));
@@ -61,7 +73,7 @@ export default async function LibraryPage() {
     <PageBody>
       {header}
       {collections ? (
-        <LibraryView collections={collections} voices={voices} />
+        <LibraryView collections={collections} voices={voices} beds={beds} bedNames={bedNames} />
       ) : (
         <Alert>
           <AlertTitle>Couldn’t load the library</AlertTitle>

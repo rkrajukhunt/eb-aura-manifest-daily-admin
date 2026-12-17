@@ -59,6 +59,7 @@ import {
   type CollectionFormValues,
   type TrackField,
 } from '@/lib/library';
+import { bedLabel, type BedOption } from '@/lib/music';
 
 import {
   addScriptTrackAction,
@@ -77,9 +78,15 @@ type Voice = { key: string; name: string; isDefault: boolean };
 export function LibraryView({
   collections,
   voices,
+  beds,
+  bedNames,
 }: {
   collections: AdminCollection[];
   voices: Voice[];
+  /** Music a new script can go over: music tracks that are on, in order. */
+  beds: BedOption[];
+  /** Every music track's name by key, for the rows. */
+  bedNames: Record<string, string>;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -270,9 +277,19 @@ export function LibraryView({
                       ) : null}
                     </TableCell>
                     <TableCell className="text-sm">
-                      {t.source === 'tts'
-                        ? `Script · ${voices.find((v) => v.key === t.voiceKey)?.name ?? t.voiceKey ?? 'default'}`
-                        : 'Upload'}
+                      {t.source === 'tts' ? (
+                        <>
+                          Script ·{' '}
+                          {voices.find((v) => v.key === t.voiceKey)?.name ??
+                            t.voiceKey ??
+                            'default'}
+                          <div className="text-xs text-muted-foreground">
+                            {bedLabel(t.bedKey, bedNames)}
+                          </div>
+                        </>
+                      ) : (
+                        'Upload'
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge
@@ -363,6 +380,7 @@ export function LibraryView({
         <ScriptTrackDialog
           collection={adding.collection}
           voices={voices}
+          beds={beds}
           onClose={(saved) => {
             setAdding(null);
             if (saved) refresh();
@@ -502,13 +520,18 @@ function CollectionDialog({
   );
 }
 
+/** The select's value for "Default music": not a valid bed key, and Select items can't be empty. */
+const DEFAULT_BED = '__default';
+
 function ScriptTrackDialog({
   collection,
   voices,
+  beds,
   onClose,
 }: {
   collection: AdminCollection;
   voices: Voice[];
+  beds: BedOption[];
   onClose: (saved: boolean) => void;
 }) {
   const [title, setTitle] = useState('');
@@ -516,13 +539,20 @@ function ScriptTrackDialog({
   const [voiceKey, setVoiceKey] = useState(
     voices.find((v) => v.isDefault)?.key ?? voices[0]?.key ?? '',
   );
+  const [bedKey, setBedKey] = useState(DEFAULT_BED);
   const [errors, setErrors] = useState<Partial<Record<TrackField, string>>>({});
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
     setSaving(true);
     try {
-      const result = await addScriptTrackAction(collection.id, title, script, voiceKey);
+      const result = await addScriptTrackAction(
+        collection.id,
+        title,
+        script,
+        voiceKey,
+        bedKey === DEFAULT_BED ? '' : bedKey,
+      );
       setErrors(result.errors);
       if (result.ok) {
         toast.success(result.message);
@@ -543,8 +573,8 @@ function ScriptTrackDialog({
         <DialogHeader>
           <DialogTitle>Add a track to {collection.title}</DialogTitle>
           <DialogDescription>
-            We voice the script on ElevenLabs when you save. A minute of speech takes about 10–30
-            seconds.
+            We voice the script on ElevenLabs and mix the music under it when you save. A minute of
+            speech takes about 10–30 seconds.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
@@ -561,6 +591,26 @@ function ScriptTrackDialog({
                   <SelectItem key={v.key} value={v.key}>
                     {v.name}
                     {v.isDefault ? ' (default)' : ''}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+          <FormField
+            id="t-bed"
+            label="Music under the voice"
+            hint="Leave it on Default music unless this track needs a particular one."
+            error={errors.bed}
+          >
+            <Select value={bedKey} onValueChange={setBedKey}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={DEFAULT_BED}>Default music</SelectItem>
+                {beds.map((b) => (
+                  <SelectItem key={b.key} value={b.key}>
+                    {b.name}
                   </SelectItem>
                 ))}
               </SelectContent>

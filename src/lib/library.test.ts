@@ -69,6 +69,7 @@ test('visibility says who sees it', () => {
         source: 'tts',
         script: 's',
         voiceKey: null,
+        bedKey: null,
         status: 'ready',
         error: null,
         durationMs: 1,

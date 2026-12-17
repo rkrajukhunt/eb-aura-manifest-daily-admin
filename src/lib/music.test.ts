@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { cleanList, coverage, describeParts, isBedKey, TONES, type AdminBed } from './music.ts';
+import {
+  bedLabel,
+  cleanList,
+  coverage,
+  describeParts,
+  isBedKey,
+  musicBedOptions,
+  TONES,
+  type AdminBed,
+} from './music.ts';
 
 const bed = (key: string, over: Partial<AdminBed> = {}): AdminBed => ({
   key,
@@ -48,4 +57,27 @@ test('labels and keys', () => {
   assert.equal(describeParts(['morning', 'night']), 'Morning, Night');
   assert.equal(isBedKey('warm-pad'), true);
   assert.equal(isBedKey('../x'), false);
+});
+
+test('musicBedOptions offers music that is on, by sort order', () => {
+  const beds = [
+    bed('late-piano', { name: 'Late piano', sortOrder: 30 }),
+    bed('rain', { name: 'Rain', kind: 'sfx', sortOrder: 5 }),
+    bed('off-pad', { name: 'Off pad', active: false, sortOrder: 1 }),
+    bed('warm-pad', { name: 'Warm pad', sortOrder: 10 }),
+  ];
+  assert.deepEqual(musicBedOptions(beds), [
+    { key: 'warm-pad', name: 'Warm pad' },
+    { key: 'late-piano', name: 'Late piano' },
+  ]);
+  assert.deepEqual(musicBedOptions([]), []);
+});
+
+test('bedLabel names the music under a script track', () => {
+  const names = { 'warm-pad': 'Warm pad' };
+  assert.equal(bedLabel('warm-pad', names), 'Warm pad');
+  assert.equal(bedLabel(null, names), 'Default music');
+  assert.equal(bedLabel(undefined, names), 'Default music');
+  assert.equal(bedLabel('gone-bed', names), 'gone-bed');
+  assert.equal(bedLabel('toString', names), 'toString');
 });

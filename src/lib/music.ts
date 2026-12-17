@@ -89,3 +89,26 @@ export function coverage(
   if (byTone.length) return { keys: byTone.map((b) => b.key), fallback: 'mood' };
   return { keys: on.map((b) => b.key), fallback: 'any' };
 }
+
+/** A music track a Library script can be mixed over: its key and name. */
+export interface BedOption {
+  key: string;
+  name: string;
+}
+
+/** The tracks to offer under a Library script: music that is on, in sort order. */
+export function musicBedOptions(beds: readonly AdminBed[]): BedOption[] {
+  return beds
+    .filter((b) => b.active && b.kind === 'music')
+    .toSorted((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))
+    .map((b) => ({ key: b.key, name: b.name }));
+}
+
+/**
+ * The music under a script track, in words: the track's name, "Default music"
+ * when none was chosen, or the key itself when the track is no longer listed.
+ */
+export function bedLabel(bedKey: string | null | undefined, names: Record<string, string>): string {
+  if (!bedKey) return 'Default music';
+  return Object.hasOwn(names, bedKey) ? names[bedKey]! : bedKey;
+}
