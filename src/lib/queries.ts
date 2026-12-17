@@ -32,6 +32,7 @@ import { describeChange, type AppSwitchesRow, type SwitchTtsProvider } from './s
 import { COST_RANGE_DAYS, type CostRange } from './costs';
 import { QUALITY_RANGE_DAYS, type QualityRange } from './quality';
 import { RATING_RANGE_DAYS, type RatingRange } from './ratings';
+import { FEEDBACK_LIMIT, FEEDBACK_RANGE_DAYS, type FeedbackRange } from './feedback';
 import {
   LOW_FEELINGS,
   STRUGGLE_RANGE_DAYS,
@@ -4212,6 +4213,93 @@ export async function getProfit(params: { period: Period }): Promise<ProfitResul
           moments: num(r.moments),
         })),
         sources: { revenue: hasRevenue, revenueRows, llm: hasLlm, voice: hasVoice },
+      };
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Moment feedback (2026-12-17, S6): notes sent from the player about a moment
+// ---------------------------------------------------------------------------
+
+export interface FeedbackRow {
+  id: string;
+  user_id: string;
+  note: string;
+  /** The note matched the crisis keyword list; she was shown support resources. */
+  crisis_flagged: boolean;
+  created_at: string;
+  /** The account behind the note; null once it is gone. */
+  email: string | null;
+  name: string | null;
+  moment_id: string;
+  moment_title: string | null;
+  moment_type: string | null;
+  moment_goal: string | null;
+  moment_body: string | null;
+  moment_created_at: string | null;
+}
+
+export interface FeedbackResult {
+  timeZone: string;
+  generatedAt: string;
+  /** False until migration 20261217120000_moment_feedback has run. */
+  available: boolean;
+  /** Notes in the range (the list shows at most `limit`, newest first). */
+  total: number;
+  crisis: number;
+  limit: number;
+  rows: FeedbackRow[];
+}
+
+export async function getMomentFeedback(params: { range: FeedbackRange }): Promise<FeedbackResult> {
+  return cachedQuery(`feedback:${params.range}`, () =>
+    readOnly(async (query, { timeZone }) => {
+      const generatedAt = new Date().toISOString();
+      if (!(await tableExists(query, 'public.moment_feedback'))) {
+        return {
+          timeZone,
+          generatedAt,
+          available: false,
+          total: 0,
+          crisis: 0,
+          limit: FEEDBACK_LIMIT,
+          rows: [],
+        };
+      }
+      const since = hoursAgo(FEEDBACK_RANGE_DAYS[params.range] * 24);
+
+      const [counts] = await query<{ total: number; crisis: number }>(
+        `select count(*)::int as total, count(*) filter (where f.crisis_flagged)::int as crisis
+           from public.moment_feedback f
+          where f.created_at >= $1::timestamptz`,
+        [since],
+      );
+
+      const rows = await query<FeedbackRow>(
+        `select f.id, f.user_id, f.note, f.crisis_flagged, f.created_at,
+                u.email::text as email, p.name,
+                f.moment_id, m.title as moment_title, m.type::text as moment_type,
+                m.goal_key as moment_goal, m.body as moment_body,
+                m.created_at as moment_created_at
+           from public.moment_feedback f
+           left join public.moments m on m.id = f.moment_id
+           left join auth.users u on u.id = f.user_id
+           left join public.profiles p on p.user_id = f.user_id
+          where f.created_at >= $1::timestamptz
+          order by f.created_at desc, f.id desc
+          limit $2`,
+        [since, FEEDBACK_LIMIT],
+      );
+
+      return {
+        timeZone,
+        generatedAt,
+        available: true,
+        total: counts?.total ?? 0,
+        crisis: counts?.crisis ?? 0,
+        limit: FEEDBACK_LIMIT,
+        rows,
       };
     }),
   );

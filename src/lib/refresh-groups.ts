@@ -22,6 +22,7 @@ export const REFRESH_GROUPS = {
   funnel: ['funnel'],
   quality: ['quality'],
   ratings: ['ratings'],
+  feedback: ['feedback'],
   struggles: ['struggles'],
   costs: ['costs'],
   profit: ['profit'],
