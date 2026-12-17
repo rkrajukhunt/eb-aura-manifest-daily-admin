@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import type { ColumnDef, SortingState, Updater } from '@tanstack/react-table';
-import { X } from 'lucide-react';
+import { Mail, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { ActionLabel, PlanBadge, Time, UserCell } from '@/components/admin/display';
@@ -15,9 +15,11 @@ import { DataTablePagination } from '@/components/data-table/pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { unlessDefault, useListParams } from '@/hooks/use-list-params';
+import { useMailedUsers } from '@/hooks/use-mailed-users';
 import { appVersionLabel, DEVICE_PLATFORMS, PLATFORM_LABELS, platformLabel } from '@/lib/devices';
 import { formatDate, formatNumber } from '@/lib/format';
 import { COUNTRY_CODES, countryFlag, countryName, installLocation } from '@/lib/location';
@@ -283,6 +285,24 @@ export function UsersView() {
   );
 }
 
+/** Tick once you've emailed her; remembered in this browser (use-mailed-users.ts). */
+function MailedCell({ userId, who, timeZone }: { userId: string; who: string; timeZone: string }) {
+  const { mailed, setMailed } = useMailedUsers();
+  const at = mailed[userId] ?? null;
+  return (
+    <Checkbox
+      checked={Boolean(at)}
+      onCheckedChange={(value) => setMailed(userId, value === true)}
+      aria-label={`Mailed ${who}`}
+      // Small box; the ::after keeps the clickable area comfortable.
+      className="relative size-3 rounded-[3px] after:absolute after:-inset-2 [&_svg]:size-2.5"
+      title={
+        at ? `Mailed on ${formatDate(at, timeZone)} · click to untick` : 'Tick when you have mailed'
+      }
+    />
+  );
+}
+
 /** "App below" takes a version like 1.0.5; applied on Enter or when the field loses focus. */
 function AppBelowInput({
   value,
@@ -322,6 +342,23 @@ function AppBelowInput({
 function columns(list: UserList): ColumnDef<Row>[] {
   const now = Date.parse(list.generatedAt);
   return [
+    {
+      id: 'mailed',
+      header: () => (
+        <span title="Mailed">
+          <Mail className="size-3.5" aria-label="Mailed" />
+        </span>
+      ),
+      enableSorting: false,
+      cell: ({ row }) => (
+        <MailedCell
+          userId={row.original.id}
+          who={row.original.name?.trim() || row.original.email || 'this user'}
+          timeZone={list.timeZone}
+        />
+      ),
+      meta: { className: 'w-8 border-r' },
+    },
     {
       id: 'user',
       accessorFn: (row) => row.name ?? '',
