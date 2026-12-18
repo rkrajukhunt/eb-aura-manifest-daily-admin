@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache';
 
 import {
   AdminApiError,
-  createVoice,
+  deleteVoice,
+  importVoice,
   listVoices,
   makeDefaultVoice,
   regenerateVoicePreview,
@@ -14,7 +15,6 @@ import { adminIdentity, requireAdmin } from '@/lib/auth';
 import {
   KEY_PATTERN,
   parseVoiceForm,
-  settingsOf,
   voicePatch,
   type AdminVoice,
   type VoiceField,
@@ -53,31 +53,41 @@ async function actor(): Promise<string> {
 
 const LIVE_SOON = 'Users see it within about 30 seconds.';
 
-export async function createVoiceAction(values: VoiceFormValues): Promise<VoiceActionResult> {
+/**
+ * Adds a voice from just its ElevenLabs ID or link (owner, 2026-12-18): the
+ * backend fills in the details, speaks the preview, and saves it off.
+ */
+export async function importVoiceAction(source: string): Promise<VoiceActionResult> {
   await requireAdmin();
-  const parsed = parseVoiceForm(values, 'create');
-  if (!parsed.ok) return fail('Fix the highlighted fields and save again.', parsed.errors);
-  const {
-    stability: _stability,
-    similarityBoost: _similarityBoost,
-    style: _style,
-    speed: _speed,
-    useSpeakerBoost: _useSpeakerBoost,
-    pace: _pace,
-    ...rest
-  } = parsed.value;
+  const text = typeof source === 'string' ? source.trim() : '';
+  if (!text) return fail('Paste an ElevenLabs voice ID or link.');
+  if (text.length > 500) return fail('That is too long for a voice ID or link.');
   try {
-    const voice = await createVoice({
-      ...rest,
-      voiceSettings: settingsOf(parsed.value),
-      actor: await actor(),
-    });
+    const voice = await importVoice(text, await actor());
     revalidatePath('/voices');
     return {
       ok: true,
-      message: `Added ${voice.name}. ElevenLabs spoke the preview, so it works on our plan. ${voice.active ? LIVE_SOON : 'It is off until you turn it on.'}`,
+      message: `Added ${voice.name}. ElevenLabs spoke the preview, so it works on our plan. It is off: listen, then switch it on.`,
       errors: {},
       voice,
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Deletes a voice for good. Anyone who picked it hears the default voice. */
+export async function deleteVoiceAction(key: string): Promise<VoiceActionResult> {
+  await requireAdmin();
+  if (!KEY_PATTERN.test(key)) return fail('Reload the page.');
+  try {
+    const before = (await listVoices()).voices.find((v) => v.key === key);
+    await deleteVoice(key, await actor());
+    revalidatePath('/voices');
+    return {
+      ok: true,
+      message: `Deleted ${before?.name ?? key}. Anyone who picked it hears the default voice. ${LIVE_SOON}`,
+      errors: {},
     };
   } catch (error) {
     return failure(error);
@@ -106,25 +116,16 @@ export async function updateVoiceAction(
   }
 }
 
-/** The on/off and premium switches in the table. */
-export async function toggleVoiceAction(
-  key: string,
-  field: 'active' | 'premium',
-  value: boolean,
-): Promise<VoiceActionResult> {
+/** The On switch in the table. Turning on a never-checked voice speaks its preview first. */
+export async function toggleVoiceAction(key: string, value: boolean): Promise<VoiceActionResult> {
   await requireAdmin();
   if (!KEY_PATTERN.test(key) || typeof value !== 'boolean') return fail('Reload the page.');
   try {
-    const voice = await updateVoice(key, { [field]: value, actor: await actor() });
+    const voice = await updateVoice(key, { active: value, actor: await actor() });
     revalidatePath('/voices');
-    const what =
-      field === 'active'
-        ? value
-          ? 'is on: users can pick it'
-          : 'is off: anyone who picked it hears the default voice'
-        : value
-          ? 'is premium-only'
-          : 'is free for everyone';
+    const what = value
+      ? 'is on: users can pick it'
+      : 'is off: anyone who picked it hears the default voice';
     return { ok: true, message: `${voice.name} ${what}. ${LIVE_SOON}`, errors: {}, voice };
   } catch (error) {
     return failure(error);

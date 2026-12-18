@@ -61,7 +61,7 @@ export function adminApiHost(): string | null {
 }
 
 async function call<T>(
-  method: 'GET' | 'POST' | 'PATCH' | 'PUT',
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<T> {
@@ -89,6 +89,8 @@ async function call<T>(
     throw new AdminApiError('The backend could not be reached. Try again.', 0, 'unreachable');
   }
 
+  // 204 No Content (a delete): nothing to read.
+  if (res.status === 204) return undefined as T;
   const payload = (await res.json().catch(() => null)) as
     (T & { error?: { message?: string; details?: { reason?: string } } }) | null;
   if (!res.ok) {
@@ -163,6 +165,19 @@ export function updateVoice(key: string, patch: Record<string, unknown>): Promis
 
 export function regenerateVoicePreview(key: string, actor: string): Promise<AdminVoice> {
   return call('POST', `voices/${encodeURIComponent(key)}/preview`, { actor });
+}
+
+/**
+ * Adds a voice from just its ElevenLabs ID or link: the backend looks up the
+ * name, gender and accent, speaks the preview (plan check), and saves it off.
+ */
+export function importVoice(source: string, actor: string): Promise<AdminVoice> {
+  return call('POST', 'voices/import', { source, actor });
+}
+
+/** Deletes a voice for good. The backend refuses the default voice. */
+export async function deleteVoice(key: string, actor: string): Promise<void> {
+  await call<void>('DELETE', `voices/${encodeURIComponent(key)}`, { actor });
 }
 
 /** Makes this voice the default: the voice of everyone who has not chosen one. */
