@@ -209,7 +209,7 @@ App Review, TestFlight and Play license testers (and the team) pile up in produc
 
 **Two actions.**
 
-- **Delete the account completely** (default): the backend's `AccountService`, exactly like in-app "Delete account" (audio files, every personal table, the auth user, then RevenueCat and PostHog best effort). Optional: also delete the installs only these users ever used, and their `llm_usage` rows (no effect until the #32 table is deployed). Shared installs are always kept.
+- **Delete the account completely** (default): the backend's `AccountService`, exactly like in-app "Delete account" (audio files, every personal table, the auth user, then RevenueCat best effort). Optional: also delete the installs only these users ever used, and their `llm_usage` rows (no effect until the #32 table is deployed). Shared installs are always kept.
 - **Remove only the sandbox purchase**, keeping the account: resets `subscription_state` to free. Optional: also delete the RevenueCat customer, so an active sandbox subscription doesn't sync back (skipped for anyone with real purchase history).
 
 **What protects real customers** (all enforced in the backend, `apps/backend/src/admin/`):

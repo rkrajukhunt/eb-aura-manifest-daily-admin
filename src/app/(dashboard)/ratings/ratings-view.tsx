@@ -274,9 +274,9 @@ function Ratings({ data, label }: { data: RatingResult; label: string }) {
             reached.
           </p>
           <p>
-            The split is set in PostHog on the <code>review-prompt-timing</code> flag (created at
-            100% control; set it to 50/50 to run the test). People with &quot;Share usage data&quot;
-            off are not counted here.
+            The A/B test ended when PostHog was removed (2026-12-03): every new row is the{' '}
+            <code>control</code> arm. People with &quot;Share usage data&quot; off are not counted
+            here.
           </p>
           <p>
             Last event:{' '}
