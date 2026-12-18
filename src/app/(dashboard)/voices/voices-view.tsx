@@ -10,6 +10,7 @@ import {
   RefreshCw,
   RotateCcw,
   Star,
+  Trash2,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
@@ -51,7 +52,6 @@ import {
   NEUTRAL_SETTINGS,
   SETTING_HELP,
   SPEAKER_BOOST_HELP,
-  suggestKey,
   type NumericSetting,
   type AdminVoice,
   type VoiceField,
@@ -59,7 +59,8 @@ import {
 } from '@/lib/voices';
 
 import {
-  createVoiceAction,
+  deleteVoiceAction,
+  importVoiceAction,
   makeDefaultVoiceAction,
   regeneratePreviewAction,
   resetVoiceSettingsAction,
@@ -77,7 +78,7 @@ function previewSrc(voice: AdminVoice, previewBase: string | null): string | nul
   return voice.librarySampleUrl ?? null;
 }
 
-/** The voices table: play, on/off, premium, edit, re-voice; and "Add voice". */
+/** The voices table: play, on/off, default, re-voice, edit, delete; and "Add voice" (by ID or link). */
 export function VoicesView({
   voices,
   previewBase,
@@ -86,8 +87,13 @@ export function VoicesView({
   previewBase: string | null;
 }) {
   const router = useRouter();
-  const [editing, setEditing] = useState<AdminVoice | 'new' | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [editing, setEditing] = useState<AdminVoice | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [deleting, setDeleting] = useState<AdminVoice | null>(null);
+  /** What each voice is doing right now ("active", "default", "preview"), so only that voice waits. */
+  const [busy, setBusy] = useState<Record<string, string>>({});
+  /** The On switch's new position while it saves, so it moves at once. */
+  const [pendingOn, setPendingOn] = useState<Record<string, boolean>>({});
   const [, startTransition] = useTransition();
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -112,16 +118,26 @@ export function VoicesView({
     void player.play();
   };
 
-  const run = async (id: string, action: () => ReturnType<typeof toggleVoiceAction>) => {
-    setBusy(id);
+  const run = async (
+    voiceKey: string,
+    what: string,
+    action: () => ReturnType<typeof toggleVoiceAction>,
+  ) => {
+    setBusy((b) => ({ ...b, [voiceKey]: what }));
     try {
       const result = await action();
       if (result.ok) toast.success(result.message);
       else toast.error(result.message);
       startTransition(() => router.refresh());
     } finally {
-      setBusy(null);
+      setBusy(({ [voiceKey]: _done, ...rest }) => rest);
+      setPendingOn(({ [voiceKey]: _done, ...rest }) => rest);
     }
+  };
+
+  const switchOn = (voice: AdminVoice, on: boolean) => {
+    setPendingOn((p) => ({ ...p, [voice.key]: on }));
+    void run(voice.key, 'active', () => toggleVoiceAction(voice.key, on));
   };
 
   const activeCount = voices.filter((v) => v.active).length;
@@ -131,9 +147,9 @@ export function VoicesView({
       <SectionCard
         flush
         title={`${voices.length} voices · ${activeCount} on`}
-        description="The default voice (★) is what everyone who hasn’t picked a voice hears; use the star to change it. Turning a voice off never breaks anyone: people who picked it hear the default voice until it’s back on. Voices are never deleted."
+        description="The default voice (★) is what everyone who hasn’t picked a voice hears; use the star to change it. Turning a voice off or deleting it never breaks anyone: people who picked it hear the default voice. Turning a voice on for the first time speaks its preview on ElevenLabs (a few seconds)."
         action={
-          <Button size="sm" onClick={() => setEditing('new')}>
+          <Button size="sm" onClick={() => setAdding(true)}>
             <Plus aria-hidden /> Add voice
           </Button>
         }
@@ -146,223 +162,333 @@ export function VoicesView({
               <TableHead>Gender · accent</TableHead>
               <TableHead>ElevenLabs ID</TableHead>
               <TableHead className="text-center">On</TableHead>
-              <TableHead className="text-center">Premium</TableHead>
               <TableHead className="text-right">Order</TableHead>
-              <TableHead className="w-32" />
+              <TableHead className="w-40" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {voices.map((voice) => (
-              <TableRow key={voice.key} className={voice.active ? undefined : 'opacity-60'}>
-                <TableCell>
-                  <Button
-                    size="icon-sm"
-                    variant="outline"
-                    disabled={!previewSrc(voice, previewBase)}
-                    aria-label={playing === voice.key ? `Stop ${voice.name}` : `Play ${voice.name}`}
-                    title={
-                      voice.previewPath
-                        ? undefined
-                        : 'ElevenLabs’ own sample. Our preview is made when you turn the voice on.'
-                    }
-                    onClick={() => play(voice)}
-                  >
-                    {playing === voice.key ? <Pause aria-hidden /> : <Play aria-hidden />}
-                  </Button>
-                </TableCell>
-                <TableCell>
-                  <div className="flex items-center gap-2 font-medium">
-                    {voice.name}
-                    {voice.isDefault ? <Badge variant="secondary">Default</Badge> : null}
-                    {isNeutral(voice.voiceSettings) ? null : (
-                      <Badge
-                        variant="outline"
-                        title="This voice has its own sound settings. Edit it to see them, or reset it to ElevenLabs’ defaults."
-                      >
-                        Own settings
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    {voice.tagline || '—'} · <code className="font-mono">{voice.key}</code>
-                  </div>
-                </TableCell>
-                <TableCell className="text-sm">
-                  {GENDER_LABELS[voice.gender]}
-                  {voice.accent ? ` · ${voice.accent}` : ''}
-                </TableCell>
-                <TableCell>
-                  <div className="flex items-center gap-1.5">
-                    <code className="font-mono text-xs">{voice.providerVoiceId}</code>
-                    {voice.elevenLabsUrl ? (
-                      <a
-                        href={voice.elevenLabsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label={`Open ${voice.name} on ElevenLabs`}
-                        title="Open on ElevenLabs"
-                      >
-                        <ExternalLink className="size-3.5" aria-hidden />
-                      </a>
-                    ) : null}
-                  </div>
-                </TableCell>
-                <TableCell className="text-center">
-                  <Switch
-                    checked={voice.active}
-                    disabled={voice.isDefault || busy !== null}
-                    aria-label={`${voice.name} on`}
-                    onCheckedChange={(on) =>
-                      run(`${voice.key}:active`, () => toggleVoiceAction(voice.key, 'active', on))
-                    }
-                  />
-                </TableCell>
-                <TableCell className="text-center">
-                  <Switch
-                    checked={voice.premium}
-                    disabled={voice.isDefault || busy !== null}
-                    aria-label={`${voice.name} premium`}
-                    onCheckedChange={(on) =>
-                      run(`${voice.key}:premium`, () => toggleVoiceAction(voice.key, 'premium', on))
-                    }
-                  />
-                </TableCell>
-                <TableCell className="text-right tabular-nums">{voice.sortOrder}</TableCell>
-                <TableCell>
-                  <div className="flex justify-end gap-1">
+            {voices.map((voice) => {
+              const working = busy[voice.key];
+              const on = pendingOn[voice.key] ?? voice.active;
+              // Off voices read quieter, but their controls stay at full strength (2026-12-18:
+              // a faded switch looked disabled).
+              const dim = on ? undefined : 'opacity-60';
+              return (
+                <TableRow key={voice.key}>
+                  <TableCell>
                     <Button
                       size="icon-sm"
-                      variant="ghost"
+                      variant="outline"
+                      disabled={!previewSrc(voice, previewBase)}
                       aria-label={
-                        voice.isDefault
-                          ? `${voice.name} is the default voice`
-                          : `Make ${voice.name} the default voice`
+                        playing === voice.key ? `Stop ${voice.name}` : `Play ${voice.name}`
                       }
                       title={
-                        voice.isDefault
-                          ? 'The default voice: everyone who hasn’t picked a voice hears it.'
-                          : !voice.active
-                            ? 'Turn the voice on before making it the default.'
-                            : voice.premium
-                              ? 'Make the voice free first: free users hear the default voice.'
-                              : 'Make this the default voice for everyone who hasn’t picked one.'
+                        voice.previewPath
+                          ? undefined
+                          : 'ElevenLabs’ own sample. Our preview is made when you turn the voice on.'
                       }
-                      disabled={busy !== null || voice.isDefault || !voice.active || voice.premium}
-                      onClick={() =>
-                        run(`${voice.key}:default`, () => makeDefaultVoiceAction(voice.key))
-                      }
+                      onClick={() => play(voice)}
                     >
-                      {busy === `${voice.key}:default` ? (
-                        <Loader2 className="animate-spin" aria-hidden />
-                      ) : (
-                        <Star
-                          className={voice.isDefault ? 'fill-current' : undefined}
-                          aria-hidden
+                      {playing === voice.key ? <Pause aria-hidden /> : <Play aria-hidden />}
+                    </Button>
+                  </TableCell>
+                  <TableCell className={dim}>
+                    <div className="flex items-center gap-2 font-medium">
+                      {voice.name}
+                      {voice.isDefault ? <Badge variant="secondary">Default</Badge> : null}
+                      {isNeutral(voice.voiceSettings) ? null : (
+                        <Badge
+                          variant="outline"
+                          title="This voice has its own sound settings. Edit it to see them, or reset it to ElevenLabs’ defaults."
+                        >
+                          Own settings
+                        </Badge>
+                      )}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {voice.tagline || '—'} · <code className="font-mono">{voice.key}</code>
+                    </div>
+                  </TableCell>
+                  <TableCell className={`text-sm ${dim ?? ''}`}>
+                    {GENDER_LABELS[voice.gender]}
+                    {voice.accent ? ` · ${voice.accent}` : ''}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center gap-1.5">
+                      <code className="font-mono text-xs">{voice.providerVoiceId}</code>
+                      {voice.elevenLabsUrl ? (
+                        <a
+                          href={voice.elevenLabsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-muted-foreground hover:text-foreground"
+                          aria-label={`Open ${voice.name} on ElevenLabs`}
+                          title="Open on ElevenLabs"
+                        >
+                          <ExternalLink className="size-3.5" aria-hidden />
+                        </a>
+                      ) : null}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <div className="inline-flex items-center gap-2">
+                      <Switch
+                        checked={on}
+                        disabled={voice.isDefault || Boolean(working)}
+                        aria-label={`${voice.name} on`}
+                        title={
+                          voice.isDefault
+                            ? 'The default voice is always on.'
+                            : on
+                              ? 'Turn off: people who picked it hear the default voice.'
+                              : 'Turn on: users can pick it.'
+                        }
+                        onCheckedChange={(next) => switchOn(voice, next)}
+                      />
+                      {working === 'active' ? (
+                        <Loader2
+                          className="size-4 animate-spin text-muted-foreground"
+                          aria-label="Saving"
                         />
-                      )}
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={`Re-voice ${voice.name}’s preview`}
-                      title="Speak the preview again on ElevenLabs (also re-checks the voice works on our plan)"
-                      disabled={busy !== null}
-                      onClick={() =>
-                        run(`${voice.key}:preview`, () => regeneratePreviewAction(voice.key))
-                      }
-                    >
-                      {busy === `${voice.key}:preview` ? (
-                        <Loader2 className="animate-spin" aria-hidden />
-                      ) : (
-                        <RefreshCw aria-hidden />
-                      )}
-                    </Button>
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={`Edit ${voice.name}`}
-                      onClick={() => setEditing(voice)}
-                    >
-                      <Pencil aria-hidden />
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
+                      ) : null}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{voice.sortOrder}</TableCell>
+                  <TableCell>
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={
+                          voice.isDefault
+                            ? `${voice.name} is the default voice`
+                            : `Make ${voice.name} the default voice`
+                        }
+                        title={
+                          voice.isDefault
+                            ? 'The default voice: everyone who hasn’t picked a voice hears it.'
+                            : !voice.active
+                              ? 'Turn the voice on before making it the default.'
+                              : 'Make this the default voice for everyone who hasn’t picked one.'
+                        }
+                        disabled={Boolean(working) || voice.isDefault || !voice.active}
+                        onClick={() =>
+                          run(voice.key, 'default', () => makeDefaultVoiceAction(voice.key))
+                        }
+                      >
+                        {working === 'default' ? (
+                          <Loader2 className="animate-spin" aria-hidden />
+                        ) : (
+                          <Star
+                            className={voice.isDefault ? 'fill-current' : undefined}
+                            aria-hidden
+                          />
+                        )}
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Re-voice ${voice.name}’s preview`}
+                        title="Speak the preview again on ElevenLabs (also re-checks the voice works on our plan)"
+                        disabled={Boolean(working)}
+                        onClick={() =>
+                          run(voice.key, 'preview', () => regeneratePreviewAction(voice.key))
+                        }
+                      >
+                        {working === 'preview' ? (
+                          <Loader2 className="animate-spin" aria-hidden />
+                        ) : (
+                          <RefreshCw aria-hidden />
+                        )}
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`Edit ${voice.name}`}
+                        disabled={Boolean(working)}
+                        onClick={() => setEditing(voice)}
+                      >
+                        <Pencil aria-hidden />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        className="text-destructive hover:text-destructive"
+                        aria-label={`Delete ${voice.name}`}
+                        title={
+                          voice.isDefault
+                            ? 'The default voice can’t be deleted. Make another voice the default first.'
+                            : 'Delete this voice for good'
+                        }
+                        disabled={Boolean(working) || voice.isDefault}
+                        onClick={() => setDeleting(voice)}
+                      >
+                        {working === 'delete' ? (
+                          <Loader2 className="animate-spin" aria-hidden />
+                        ) : (
+                          <Trash2 aria-hidden />
+                        )}
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </SectionCard>
 
       {editing ? (
         <VoiceDialog
-          voice={editing === 'new' ? null : editing}
-          nextOrder={Math.max(0, ...voices.map((v) => v.sortOrder)) + 10}
+          voice={editing}
           onClose={(saved) => {
             setEditing(null);
             if (saved) startTransition(() => router.refresh());
           }}
         />
       ) : null}
+
+      {adding ? (
+        <AddVoiceDialog
+          onClose={(saved) => {
+            setAdding(false);
+            if (saved) startTransition(() => router.refresh());
+          }}
+        />
+      ) : null}
+
+      {deleting ? (
+        <Dialog open onOpenChange={(open) => !open && setDeleting(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Delete {deleting.name}?</DialogTitle>
+              <DialogDescription>
+                This can’t be undone. Anyone who picked {deleting.name} hears the default voice in
+                new moments; moments already made keep their audio. The voice stays on ElevenLabs,
+                so you can add it again from its ID.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDeleting(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  const voice = deleting;
+                  setDeleting(null);
+                  void run(voice.key, 'delete', () => deleteVoiceAction(voice.key));
+                }}
+              >
+                <Trash2 aria-hidden /> Delete
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </>
   );
 }
 
-/** Add or edit one voice. Adding speaks it on ElevenLabs first (a few seconds). */
-function VoiceDialog({
-  voice,
-  nextOrder,
-  onClose,
-}: {
-  voice: AdminVoice | null;
-  nextOrder: number;
-  onClose: (saved: boolean) => void;
-}) {
-  const creating = voice === null;
-  const [values, setValues] = useState<VoiceFormValues>(
-    voice
-      ? {
-          name: voice.name,
-          tagline: voice.tagline,
-          gender: voice.gender,
-          accent: voice.accent,
-          premium: voice.premium,
-          providerVoiceId: voice.providerVoiceId,
-          active: voice.active,
-          sortOrder: voice.sortOrder,
-          ...NEUTRAL_SETTINGS,
-          ...voice.voiceSettings,
-        }
-      : {
-          key: '',
-          name: '',
-          tagline: '',
-          gender: 'female',
-          accent: '',
-          premium: false,
-          providerVoiceId: '',
-          active: true,
-          sortOrder: nextOrder,
-          ...NEUTRAL_SETTINGS,
-        },
+/**
+ * Adds a voice from just its ElevenLabs ID or link (owner, 2026-12-18). The
+ * backend fills in the name, tagline, gender and accent from ElevenLabs,
+ * speaks the preview (which also proves our plan can use it), and saves it
+ * off. Edit changes any detail afterwards.
+ */
+function AddVoiceDialog({ onClose }: { onClose: (saved: boolean) => void }) {
+  const [source, setSource] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+
+  const add = async () => {
+    setSaving(true);
+    try {
+      const result = await importVoiceAction(source);
+      if (result.ok) {
+        toast.success(result.message);
+        onClose(true);
+      } else {
+        setError(result.message);
+        toast.error(result.message);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose(false)}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Add a voice</DialogTitle>
+          <DialogDescription>
+            Paste the voice’s ElevenLabs ID or its elevenlabs.io link. Its name, gender and accent
+            come from ElevenLabs. It’s added off, so you can listen before you switch it on.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!saving && source.trim()) void add();
+          }}
+        >
+          <FormField id="v-source" label="ElevenLabs voice ID or link" error={error}>
+            <Input
+              autoFocus
+              className="font-mono"
+              value={source}
+              placeholder="ZPrQ2I47gewiFOmXksok or https://elevenlabs.io/app/voice-library?voiceId=…"
+              onChange={(e) => {
+                setSource(e.target.value);
+                setError(undefined);
+              }}
+            />
+          </FormField>
+          <DialogFooter className="mt-4">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => onClose(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving || !source.trim()}>
+              {saving ? <Loader2 className="animate-spin" aria-hidden /> : <Plus aria-hidden />}
+              {saving ? 'Checking with ElevenLabs…' : 'Add voice'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
-  const [keyTouched, setKeyTouched] = useState(false);
+}
+
+/** Edit one voice. A new Voice ID or sound setting speaks it on ElevenLabs first (a few seconds). */
+function VoiceDialog({ voice, onClose }: { voice: AdminVoice; onClose: (saved: boolean) => void }) {
+  const [values, setValues] = useState<VoiceFormValues>({
+    name: voice.name,
+    tagline: voice.tagline,
+    gender: voice.gender,
+    accent: voice.accent,
+    providerVoiceId: voice.providerVoiceId,
+    active: voice.active,
+    sortOrder: voice.sortOrder,
+    ...NEUTRAL_SETTINGS,
+    ...voice.voiceSettings,
+  });
   const [errors, setErrors] = useState<Partial<Record<VoiceField, string>>>({});
   const [saving, setSaving] = useState(false);
 
   const set = (field: VoiceField, value: string | boolean) =>
-    setValues((current) => {
-      const next = { ...current, [field]: value };
-      if (creating && field === 'name' && !keyTouched) next.key = suggestKey(String(value));
-      return next;
-    });
+    setValues((current) => ({ ...current, [field]: value }));
 
   const save = async () => {
     setSaving(true);
     try {
-      const result = creating
-        ? await createVoiceAction(values)
-        : await updateVoiceAction(voice.key, values);
+      const result = await updateVoiceAction(voice.key, values);
       setErrors(result.errors);
       if (result.ok) {
         toast.success(result.message);
@@ -375,21 +501,16 @@ function VoiceDialog({
     }
   };
 
-  const current = voice ? { ...NEUTRAL_SETTINGS, ...voice.voiceSettings } : NEUTRAL_SETTINGS;
+  const current = { ...NEUTRAL_SETTINGS, ...voice.voiceSettings };
   const soundChanges =
-    !creating &&
-    (values.providerVoiceId !== voice.providerVoiceId ||
-      Boolean(values.useSpeakerBoost) !== current.useSpeakerBoost ||
-      (Object.keys(SETTING_HELP) as NumericSetting[]).some(
-        (field) => Number(values[field]) !== current[field],
-      ));
+    values.providerVoiceId !== voice.providerVoiceId ||
+    Boolean(values.useSpeakerBoost) !== current.useSpeakerBoost ||
+    (Object.keys(SETTING_HELP) as NumericSetting[]).some(
+      (field) => Number(values[field]) !== current[field],
+    );
 
   const [resetting, setResetting] = useState(false);
   const resetToNeutral = async () => {
-    if (!voice) {
-      setValues((v) => ({ ...v, ...NEUTRAL_SETTINGS }));
-      return;
-    }
     setResetting(true);
     try {
       const result = await resetVoiceSettingsAction(voice.key);
@@ -408,11 +529,10 @@ function VoiceDialog({
     <Dialog open onOpenChange={(open) => !open && !saving && onClose(false)}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{creating ? 'Add a voice' : `Edit ${voice.name}`}</DialogTitle>
+          <DialogTitle>{`Edit ${voice.name}`}</DialogTitle>
           <DialogDescription>
-            {creating
-              ? 'Find a voice in the ElevenLabs voice library, add it to your ElevenLabs account, and paste its Voice ID. Saving speaks a short preview on ElevenLabs, which also proves it works on our plan.'
-              : 'Name, tagline and switches save at once. A new Voice ID or any sound setting re-speaks the preview on ElevenLabs first.'}
+            Name, tagline and the On switch save at once. A new Voice ID or any sound setting
+            re-speaks the preview on ElevenLabs first.
           </DialogDescription>
         </DialogHeader>
 
@@ -423,26 +543,9 @@ function VoiceDialog({
               onChange={(e) => set('name', e.target.value)}
             />
           </FormField>
-          {creating ? (
-            <FormField
-              id="v-key"
-              label="Key"
-              hint="Permanent id the app stores. Can’t change later."
-              error={errors.key}
-            >
-              <Input
-                value={String(values.key ?? '')}
-                onChange={(e) => {
-                  setKeyTouched(true);
-                  set('key', e.target.value);
-                }}
-              />
-            </FormField>
-          ) : (
-            <FormField id="v-key" label="Key" hint="Permanent.">
-              <Input value={voice.key} disabled />
-            </FormField>
-          )}
+          <FormField id="v-key" label="Key" hint="Permanent.">
+            <Input value={voice.key} disabled />
+          </FormField>
           <FormField
             id="v-tagline"
             label="Tagline"
@@ -501,16 +604,8 @@ function VoiceDialog({
             On (users can pick it)
             <Switch
               checked={Boolean(values.active)}
-              disabled={voice?.isDefault}
+              disabled={voice.isDefault}
               onCheckedChange={(on) => set('active', on)}
-            />
-          </label>
-          <label className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
-            Premium only
-            <Switch
-              checked={Boolean(values.premium)}
-              disabled={voice?.isDefault}
-              onCheckedChange={(on) => set('premium', on)}
             />
           </label>
         </div>
@@ -530,7 +625,7 @@ function VoiceDialog({
           resetting={resetting}
           disabled={saving}
           onReset={resetToNeutral}
-          storedNeutral={voice ? isNeutral(voice.voiceSettings) : true}
+          storedNeutral={isNeutral(voice.voiceSettings)}
         />
 
         <DialogFooter>
@@ -539,11 +634,7 @@ function VoiceDialog({
           </Button>
           <Button disabled={saving} onClick={save}>
             {saving ? <Loader2 className="animate-spin" aria-hidden /> : null}
-            {saving && (creating || soundChanges)
-              ? 'Checking with ElevenLabs…'
-              : creating
-                ? 'Add voice'
-                : 'Save'}
+            {saving && soundChanges ? 'Checking with ElevenLabs…' : 'Save'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -595,11 +686,7 @@ function SoundSettings({
           onClick={onReset}
           title="Back to ElevenLabs’ defaults: stability 0.5, similarity 0.75, style 0, speed 1, speaker boost on, pace 1."
         >
-          {resetting ? (
-            <Loader2 className="animate-spin" aria-hidden />
-          ) : (
-            <RotateCcw aria-hidden />
-          )}
+          {resetting ? <Loader2 className="animate-spin" aria-hidden /> : <RotateCcw aria-hidden />}
           Reset to ElevenLabs default
         </Button>
       </div>

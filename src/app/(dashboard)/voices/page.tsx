@@ -22,7 +22,7 @@ export default async function VoicesPage() {
   const header = (
     <PageHeader
       title="Voices"
-      description="The voices users pick from in the app. Add an ElevenLabs voice, turn voices on or off, make them premium. Changes reach the app in about 30 seconds."
+      description="The voices users pick from in the app. Add an ElevenLabs voice from its ID or link, turn voices on or off, or delete them. Changes reach the app in about 30 seconds."
     />
   );
 

@@ -166,7 +166,6 @@ export interface VoiceInput {
   tagline: string;
   gender: VoiceGender;
   accent: string;
-  premium: boolean;
   providerVoiceId: string;
   active: boolean;
   sortOrder: number;
@@ -260,7 +259,9 @@ export function parseVoiceForm(
     numbers[field] = value;
   }
   const useSpeakerBoost =
-    values.useSpeakerBoost === undefined ? NEUTRAL_SETTINGS.useSpeakerBoost : bool(values.useSpeakerBoost);
+    values.useSpeakerBoost === undefined
+      ? NEUTRAL_SETTINGS.useSpeakerBoost
+      : bool(values.useSpeakerBoost);
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   const value: VoiceInput = {
@@ -268,7 +269,6 @@ export function parseVoiceForm(
     tagline,
     gender: gender as VoiceGender,
     accent,
-    premium: bool(values.premium),
     providerVoiceId,
     active: bool(values.active),
     sortOrder,
@@ -298,7 +298,6 @@ export function voicePatch(before: AdminVoice, after: VoiceInput): Record<string
     'tagline',
     'gender',
     'accent',
-    'premium',
     'providerVoiceId',
     'active',
     'sortOrder',
@@ -311,7 +310,8 @@ export function voicePatch(before: AdminVoice, after: VoiceInput): Record<string
   for (const field of Object.keys(SETTING_HELP) as NumericSetting[]) {
     if (was[field] !== after[field]) settings[field] = after[field];
   }
-  if (was.useSpeakerBoost !== after.useSpeakerBoost) settings.useSpeakerBoost = after.useSpeakerBoost;
+  if (was.useSpeakerBoost !== after.useSpeakerBoost)
+    settings.useSpeakerBoost = after.useSpeakerBoost;
   if (Object.keys(settings).length > 0) patch.voiceSettings = settings;
   return patch;
 }

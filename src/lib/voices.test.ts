@@ -18,7 +18,7 @@ const good = {
   tagline: 'Bright and calm',
   gender: 'female',
   accent: 'American',
-  premium: true,
+  premium: false,
   providerVoiceId: 'NovaVoiceId123',
   active: true,
   sortOrder: 90,
@@ -146,9 +146,12 @@ test('the patch carries any changed ElevenLabs setting', () => {
   const { key: _key, ...input } = good;
   const neutralInput = { ...input, gender: 'female' as const, ...NEUTRAL_SETTINGS };
   assert.deepEqual(voicePatch(before, neutralInput), {});
-  assert.deepEqual(voicePatch(before, { ...neutralInput, stability: 0.7, useSpeakerBoost: false }), {
-    voiceSettings: { stability: 0.7, useSpeakerBoost: false },
-  });
+  assert.deepEqual(
+    voicePatch(before, { ...neutralInput, stability: 0.7, useSpeakerBoost: false }),
+    {
+      voiceSettings: { stability: 0.7, useSpeakerBoost: false },
+    },
+  );
 });
 
 test('isNeutral is true only on ElevenLabs’ defaults with no slow-down', () => {
