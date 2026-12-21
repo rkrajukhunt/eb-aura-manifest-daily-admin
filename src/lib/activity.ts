@@ -48,6 +48,12 @@ export const ACTIONS = {
   app_active: { label: 'Used the app', group: 'account', system: false },
   onboarding_answered: { label: 'Answered onboarding', group: 'onboarding', system: false },
   onboarding_completed: { label: 'Finished onboarding', group: 'onboarding', system: false },
+  offlimits_answered: {
+    label: 'Chose off-limits topics in onboarding',
+    group: 'onboarding',
+    system: false,
+  },
+  people_answered: { label: 'Named people in onboarding', group: 'onboarding', system: false },
   profile_updated: { label: 'Edited their profile', group: 'profile', system: false },
   memory_edited: { label: 'Edited a memory', group: 'profile', system: false },
   person_added: { label: 'Added a person', group: 'profile', system: false },
@@ -192,6 +198,10 @@ export function describeAction(action: string, detail: string | null): string {
     }
     case 'onboarding_answered':
       return `Answered onboarding (${detail} ${detail === '1' ? 'answer' : 'answers'})`;
+    case 'offlimits_answered':
+      return `${info.label} (${detail})`;
+    case 'people_answered':
+      return `${info.label} (${detail} ${detail === '1' ? 'person' : 'people'})`;
     case 'letter_requested':
     case 'manifest_requested':
     case 'refine_requested':
@@ -324,17 +334,48 @@ const SOURCES: readonly Source[] = [
        from public.memory_items m
        where ${w('m.updated_at', 'm.user_id')} and m.source = 'profile_edit'`,
   },
+  // People and never-include words come from two places. Onboarding's people
+  // and off-limits answers each write a whole list at once (12 topics land as
+  // 12 rows within a second or two), so everything written before she
+  // finished onboarding is ONE answer with a count. Afterwards she adds them
+  // one at a time from Profile, and each is its own event.
+  {
+    actions: ['people_answered'],
+    sql: (w) =>
+      `select pe.user_id, max(pe.created_at), 'people_answered', count(*)::text
+       from public.people pe
+       left join public.profiles p on p.user_id = pe.user_id
+       where ${w('pe.created_at', 'pe.user_id')}
+         and (p.onboarding_completed_at is null or pe.created_at <= p.onboarding_completed_at)
+       group by pe.user_id`,
+  },
   {
     actions: ['person_added'],
     sql: (w) =>
       `select pe.user_id, pe.created_at, 'person_added', null
-       from public.people pe where ${w('pe.created_at', 'pe.user_id')}`,
+       from public.people pe
+       join public.profiles p on p.user_id = pe.user_id
+       where ${w('pe.created_at', 'pe.user_id')}
+         and pe.created_at > p.onboarding_completed_at`,
+  },
+  {
+    actions: ['offlimits_answered'],
+    sql: (w) =>
+      `select ni.user_id, max(ni.created_at), 'offlimits_answered', count(*)::text
+       from public.never_include ni
+       left join public.profiles p on p.user_id = ni.user_id
+       where ${w('ni.created_at', 'ni.user_id')}
+         and (p.onboarding_completed_at is null or ni.created_at <= p.onboarding_completed_at)
+       group by ni.user_id`,
   },
   {
     actions: ['never_include_added'],
     sql: (w) =>
       `select ni.user_id, ni.created_at, 'never_include_added', null
-       from public.never_include ni where ${w('ni.created_at', 'ni.user_id')}`,
+       from public.never_include ni
+       join public.profiles p on p.user_id = ni.user_id
+       where ${w('ni.created_at', 'ni.user_id')}
+         and ni.created_at > p.onboarding_completed_at`,
   },
   {
     // Only the artifacts she asks for. `daily` and `affirmation_daily` share
