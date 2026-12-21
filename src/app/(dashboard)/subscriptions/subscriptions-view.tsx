@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { unlessDefault, useListParams } from '@/hooks/use-list-params';
 import { formatDate, formatNumber } from '@/lib/format';
+import { planForProduct, planPriceLabel } from '@/lib/pricing';
 import type { Subscriptions } from '@/lib/queries';
 import {
   daysUntil,
@@ -137,6 +138,18 @@ export function SubscriptionsView() {
 
 const num = { className: 'text-right tabular-nums' };
 
+/** "Monthly" over "$14.99 / month": the plan's US list price, not what she paid in her store. */
+function BillingCell({ productId }: { productId: string | null }) {
+  const plan = planForProduct(productId);
+  if (!plan) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className="grid" title="US App Store list price. The store charges her local price.">
+      <span className="font-medium">{plan.label}</span>
+      <SubLine>{planPriceLabel(plan)}</SubLine>
+    </span>
+  );
+}
+
 const PRODUCT_COLUMNS: ColumnDef<Product>[] = [
   {
     accessorKey: 'product_id',
@@ -147,6 +160,12 @@ const PRODUCT_COLUMNS: ColumnDef<Product>[] = [
       ) : (
         <span className="text-muted-foreground">No product id</span>
       ),
+  },
+  {
+    id: 'billing',
+    header: 'Billing',
+    cell: ({ row }) => <BillingCell productId={row.original.product_id} />,
+    meta: { className: 'whitespace-nowrap' },
   },
   {
     accessorKey: 'trial',
@@ -192,6 +211,12 @@ function rowColumns(data: Subscriptions): ColumnDef<Row>[] {
           ) : null}
         </span>
       ),
+    },
+    {
+      id: 'billing',
+      header: 'Billing',
+      cell: ({ row }) => <BillingCell productId={row.original.product_id} />,
+      meta: { className: 'whitespace-nowrap' },
     },
     {
       id: 'product',

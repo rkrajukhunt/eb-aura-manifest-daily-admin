@@ -6,6 +6,8 @@ import {
   MAX_SUGGESTED_DISCOUNT,
   offerIdeas,
   PLANS,
+  planForProduct,
+  planPriceLabel,
   suggestForPlan,
   TARGET_MARGIN,
   trialPayback,
@@ -70,4 +72,19 @@ test('offer ideas read the real numbers', () => {
   );
   assert.ok(ideas.some((i) => i.startsWith('Annual intro offer')));
   assert.ok(ideas.some((i) => i.includes('saves 72%')));
+});
+
+test('planForProduct places store product ids on a plan', () => {
+  assert.equal(planForProduct('aura_premium_weekly')?.key, 'weekly');
+  assert.equal(planForProduct('aura_premium_monthly')?.key, 'monthly');
+  assert.equal(planForProduct('aura_premium_annual')?.key, 'annual');
+  assert.equal(planForProduct('aura_premium_annual:yearly-base')?.key, 'annual');
+  assert.equal(planForProduct('aura_lifetime'), null);
+  assert.equal(planForProduct(null), null);
+});
+
+test('planPriceLabel shows the list price per period', () => {
+  const monthly = planForProduct('aura_premium_monthly');
+  assert.ok(monthly);
+  assert.equal(planPriceLabel(monthly), `$${monthly.price.toFixed(2)} / month`);
 });
