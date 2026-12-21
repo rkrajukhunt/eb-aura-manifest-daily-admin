@@ -113,7 +113,8 @@ export const APP_SUBSCRIPTION_EVENTS = [
   'SYNC',
   'SYNC_CANCELLED',
   'SYNC_FREE',
-  // Razorpay: the two a person causes at checkout. Renewals, halts, cancels and
+  // Razorpay: the two a person causes at checkout. (A webhook can write them too, so app
+  // activity is over-counted slightly; accepted.) Renewals, halts, cancels and
   // refunds are the processor acting on its own schedule, like the store's.
   'RAZORPAY_TRIAL',
   'RAZORPAY_ACTIVATED',
