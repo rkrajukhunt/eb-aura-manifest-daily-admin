@@ -153,3 +153,49 @@ describe('paywall activity (2026-12-02)', () => {
     assert.match(sql, /in \(12, 27, 42, 57\)/);
   });
 });
+
+describe('onboarding lists are one event, not one per row (2026-12-21)', () => {
+  // The off-limits and people answers each write many rows in one go. A user
+  // who picked 12 off-limits topics showed as 12 "Added a never-include word"
+  // lines; it was one answer.
+  const sql = activityUnionSql({ includeSystem: false, userParam: 1 });
+  const source = (action: string) =>
+    sources(sql).filter((s) => s.includes(`'${action}'`));
+
+  it('folds the onboarding off-limits answer into one counted event', () => {
+    const [grouped] = source('offlimits_answered');
+    assert.ok(grouped, 'missing offlimits_answered source');
+    assert.match(grouped, /count\(\*\)/);
+    assert.match(grouped, /group by ni\.user_id/);
+    assert.match(grouped, /onboarding_completed_at/);
+  });
+
+  it('folds the onboarding people answer into one counted event', () => {
+    const [grouped] = source('people_answered');
+    assert.ok(grouped, 'missing people_answered source');
+    assert.match(grouped, /count\(\*\)/);
+    assert.match(grouped, /group by pe\.user_id/);
+    assert.match(grouped, /onboarding_completed_at/);
+  });
+
+  it('keeps one event per word or person added after onboarding', () => {
+    for (const [action, alias] of [
+      ['never_include_added', 'ni'],
+      ['person_added', 'pe'],
+    ] as const) {
+      const [single] = source(action);
+      assert.ok(single, `missing ${action} source`);
+      assert.doesNotMatch(single, /group by/);
+      assert.match(single, new RegExp(`${alias}\\.created_at > p\\.onboarding_completed_at`));
+    }
+  });
+
+  it('reads as plain sentences with the count', () => {
+    assert.equal(
+      describeAction('offlimits_answered', '12'),
+      'Chose off-limits topics in onboarding (12)',
+    );
+    assert.equal(describeAction('people_answered', '1'), 'Named people in onboarding (1 person)');
+    assert.equal(describeAction('people_answered', '3'), 'Named people in onboarding (3 people)');
+  });
+});
