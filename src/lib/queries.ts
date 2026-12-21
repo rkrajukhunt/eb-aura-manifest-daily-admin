@@ -732,6 +732,40 @@ export interface SubscriptionDetail {
   /** Why this account is in `internal_accounts`, if it is (#14). */
   internal_note: string | null;
   is_internal: boolean;
+  /** `subscription_state.store`: 'razorpay' or null (the stores through RevenueCat). */
+  store: 'razorpay' | null;
+}
+
+export interface RazorpaySubscriptionRow {
+  id: string;
+  plan: string;
+  status: string;
+  trial: boolean;
+  trial_ends_at: string | null;
+  current_end: string | null;
+  will_renew: boolean;
+  paid_count: number;
+  amount_paise: number;
+  is_test: boolean;
+  created_at: string;
+}
+
+export interface ExternalTransactionRow {
+  id: string;
+  razorpay_subscription_id: string;
+  kind: string;
+  status: string;
+  attempts: number;
+  last_error: string | null;
+  due_at: string;
+  reported_at: string | null;
+  created_at: string;
+}
+
+/** Her Razorpay subscriptions and what we owe (or told) Google; null before the migration. */
+export interface RazorpayDetail {
+  subscriptions: RazorpaySubscriptionRow[];
+  transactions: ExternalTransactionRow[];
 }
 
 export interface UserCounts {
@@ -894,6 +928,8 @@ export interface UserDetail {
    */
   installSource: { tracked: boolean; row: InstallAttribution | null };
   subscription: SubscriptionDetail | null;
+  /** Null while the Razorpay tables are not on this database. */
+  razorpay: RazorpayDetail | null;
   counts: UserCounts;
   sessions: Paged<SessionInfo>;
   jobs: Paged<JobRow>;
@@ -1114,7 +1150,7 @@ export async function getUser(
        sub_row as (
          select entitlement::text as entitlement, product_id, period_type::text as period_type,
                 expires_at, will_renew, lapsed_at, last_event, last_event_at, rc_app_user_id, updated_at,
-                is_sandbox,
+                is_sandbox, to_jsonb(subscription_state) ->> 'store' as store,
                 exists (select 1 from public.internal_accounts ia where ia.user_id = $1::uuid) as is_internal,
                 (select ia.note from public.internal_accounts ia where ia.user_id = $1::uuid) as internal_note
          from public.subscription_state where user_id = $1::uuid
@@ -1264,6 +1300,45 @@ export async function getUser(
 
       const support = await supportCheck(query, id);
 
+      let razorpay: RazorpayDetail | null = null;
+      if (
+        (await tableExists(query, 'public.razorpay_subscriptions')) &&
+        (await tableExists(query, 'public.google_external_transactions'))
+      ) {
+        const subscriptions = await query<RazorpaySubscriptionRow>(
+          `select id, plan, status, trial, trial_ends_at, current_end, will_renew, paid_count,
+                  amount_paise, is_test, created_at
+             from public.razorpay_subscriptions
+            where user_id = $1::uuid
+            order by created_at desc
+            limit 10`,
+          [id],
+        );
+        const transactions = await query<ExternalTransactionRow>(
+          `select id, razorpay_subscription_id, kind, status, attempts, last_error, due_at,
+                  reported_at, created_at
+             from public.google_external_transactions
+            where user_id = $1::uuid
+            order by created_at desc
+            limit 20`,
+          [id],
+        );
+        razorpay = {
+          subscriptions: subscriptions.map((s) => ({
+            ...s,
+            trial_ends_at: toIso(s.trial_ends_at),
+            current_end: toIso(s.current_end),
+            created_at: toIso(s.created_at),
+          })),
+          transactions: transactions.map((t) => ({
+            ...t,
+            due_at: toIso(t.due_at),
+            reported_at: toIso(t.reported_at),
+            created_at: toIso(t.created_at),
+          })),
+        };
+      }
+
       const installSource: UserDetail['installSource'] = { tracked: false, row: null };
       if (await tableExists(query, 'public.user_attribution')) {
         installSource.tracked = true;
@@ -1300,6 +1375,7 @@ export async function getUser(
         support,
         installSource,
         subscription,
+        razorpay,
         counts: row.counts ?? emptyCounts(),
         sessions: { rows: sessions, total: row.sessions_total ?? 0 },
         jobs: { rows: jobs, total: row.jobs_total ?? 0 },
@@ -2755,6 +2831,8 @@ export interface SubscriptionRow {
   lapsed_at: string | null;
   is_sandbox: boolean;
   rc_app_user_id: string | null;
+  /** `subscription_state.store`: 'razorpay' or null (the stores through RevenueCat). */
+  store: 'razorpay' | null;
 }
 
 export type SubscriptionCounts = Record<SubSegment, number>;
@@ -2780,7 +2858,9 @@ export interface Subscriptions {
 const SUBSCRIPTION_ROWS_CTE = `sub_rows as (
   select s.user_id, u.email::text as email, p.name, ${PLAN_SQL} as plan,
          s.product_id, s.period_type::text as period_type, s.expires_at, s.will_renew,
-         s.last_event, s.last_event_at, s.lapsed_at, s.is_sandbox, s.rc_app_user_id, s.updated_at
+         s.last_event, s.last_event_at, s.lapsed_at, s.is_sandbox, s.rc_app_user_id, s.updated_at,
+         -- through to_jsonb: a database before the Razorpay migration has no store column
+         to_jsonb(s) ->> 'store' as store
     from public.subscription_state s
     join auth.users u on u.id = s.user_id
     left join public.profiles p on p.user_id = s.user_id
@@ -2814,7 +2894,7 @@ export async function getSubscriptions(params: SubscriptionParams): Promise<Subs
         `with ${SUBSCRIPTION_ROWS_CTE}
          select r.user_id, r.email, r.name, r.plan, r.product_id, r.period_type, r.expires_at,
                 r.will_renew, r.last_event, r.last_event_at, r.lapsed_at, r.is_sandbox,
-                r.rc_app_user_id, count(*) over ()::int as total
+                r.rc_app_user_id, r.store, count(*) over ()::int as total
            from sub_rows r
           where ${SEGMENT_SQL[params.segment]}
           order by ${SEGMENT_ORDER_SQL[params.segment]}
@@ -3790,16 +3870,20 @@ export async function getAppSwitches(options?: {
           tts_provider: SwitchTtsProvider | null;
           own_voice_enabled: boolean;
           own_voice_available: boolean;
+          razorpay_ucb: boolean;
+          razorpay_ucb_available: boolean;
           updated_by: string | null;
           updated_at: string;
           revision: string;
         }>(
-          // own_voice_enabled through to_jsonb: a database before the backend's
+          // own_voice_enabled and razorpay_ucb through to_jsonb: a database before the backend's
           // 20261201010000 migration has no such column, and the page must still load.
           `select maintenance_enabled, maintenance_message, ambient_music_enabled,
                   generation_paused, generation_paused_message, tts_provider,
                   coalesce((to_jsonb(s) ->> 'own_voice_enabled')::boolean, true) as own_voice_enabled,
                   to_jsonb(s) ? 'own_voice_enabled' as own_voice_available,
+                  coalesce((to_jsonb(s) ->> 'razorpay_ucb')::boolean, false) as razorpay_ucb,
+                  to_jsonb(s) ? 'razorpay_ucb' as razorpay_ucb_available,
                   updated_by, updated_at, updated_at::text as revision
              from public.app_switches s where id = 1`,
         );
@@ -3826,6 +3910,8 @@ export async function getAppSwitches(options?: {
             ttsProvider: row.tts_provider,
             ownVoiceEnabled: row.own_voice_enabled,
             ownVoiceAvailable: row.own_voice_available,
+            razorpayUcbEnabled: row.razorpay_ucb,
+            razorpayUcbAvailable: row.razorpay_ucb_available,
             updatedBy: row.updated_by,
             updatedAt: toIso(row.updated_at),
             revision: row.revision,

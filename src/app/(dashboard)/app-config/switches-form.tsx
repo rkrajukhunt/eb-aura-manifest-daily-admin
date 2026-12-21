@@ -43,6 +43,7 @@ interface Values {
   generationPausedMessage: string;
   ttsProvider: string;
   ownVoiceEnabled: boolean;
+  razorpayUcbEnabled: boolean;
 }
 
 const tooLong = (value: string) =>
@@ -94,6 +95,7 @@ function SwitchRow({
 export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
   const { mutation, serverErrors, clearServerError } = useSave<SwitchField>(saveAppSwitches);
   const [confirming, setConfirming] = useState<Values | null>(null);
+  const [confirmingRazorpay, setConfirmingRazorpay] = useState<Values | null>(null);
 
   const save = (value: Values) => mutation.mutate({ ...value, revision: row.revision });
 
@@ -106,10 +108,15 @@ export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
       generationPausedMessage: row.generationPausedMessage ?? '',
       ttsProvider: row.ttsProvider ?? 'default',
       ownVoiceEnabled: row.ownVoiceEnabled,
+      razorpayUcbEnabled: row.razorpayUcbEnabled,
     } satisfies Values,
     onSubmit: ({ value }) => {
       if (value.generationPaused && !row.generationPaused) {
         setConfirming(value);
+        return;
+      }
+      if (value.razorpayUcbEnabled && !row.razorpayUcbEnabled) {
+        setConfirmingRazorpay(value);
         return;
       }
       save(value);
@@ -243,6 +250,32 @@ export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
         )}
       </form.Field>
 
+      <form.Field name="razorpayUcbEnabled">
+        {(field) => (
+          <SwitchRow
+            id="switch-razorpay-ucb"
+            title="Razorpay in India (Android) — turns on Google’s choice screen and Razorpay checkout"
+            checked={field.state.value}
+            onCheckedChange={field.handleChange}
+            disabled={!row.razorpayUcbAvailable}
+          >
+            {row.razorpayUcbAvailable ? (
+              <>
+                <strong className="font-medium text-destructive">
+                  Changes how money is taken.
+                </strong>{' '}
+                On means Android users in India see Google’s choice screen and can pay through
+                Razorpay instead of Google Play. Off (the default) means Google Play Billing only.
+                Only turn it on once Play’s User Choice Billing enrolment is approved and the
+                backend has its Razorpay keys.
+              </>
+            ) : (
+              <>Available once the backend migration that adds this switch has run.</>
+            )}
+          </SwitchRow>
+        )}
+      </form.Field>
+
       <form.Field name="ttsProvider">
         {(field) => (
           <FormField
@@ -314,6 +347,34 @@ export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
               }}
             >
               Pause generation
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={confirmingRazorpay !== null}
+        onOpenChange={(open) => !open && setConfirmingRazorpay(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Turn on Razorpay for Android in India?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Within about a minute, Android users in India see Google’s choice screen and can pay
+              through Razorpay instead of Google Play. Only do this once Play’s User Choice Billing
+              enrolment is approved and the backend has its Razorpay keys.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (confirmingRazorpay) save(confirmingRazorpay);
+                setConfirmingRazorpay(null);
+              }}
+            >
+              Turn on Razorpay
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

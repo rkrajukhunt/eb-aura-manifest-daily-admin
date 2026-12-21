@@ -206,7 +206,9 @@ function rowColumns(data: Subscriptions): ColumnDef<Row>[] {
         <span className="flex flex-wrap items-center gap-1">
           <PlanBadge plan={row.original.plan} />
           {row.original.is_sandbox ? <Badge variant="outline">Sandbox</Badge> : null}
-          {row.original.last_event === 'BILLING_ISSUE' ? (
+          {row.original.store === 'razorpay' ? <Badge variant="secondary">Razorpay</Badge> : null}
+          {row.original.last_event === 'BILLING_ISSUE' ||
+          row.original.last_event === 'RAZORPAY_HALTED' ? (
             <Badge variant="destructive">Billing issue</Badge>
           ) : null}
         </span>

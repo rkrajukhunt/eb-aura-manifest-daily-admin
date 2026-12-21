@@ -24,6 +24,7 @@ describe('parseSwitchesForm (#28 item 9)', () => {
         generationPausedMessage: null,
         ttsProvider: null,
         ownVoiceEnabled: false,
+        razorpayUcbEnabled: false,
         updatedBy: 'Mehul',
         revision: '2026-11-30 10:00:00+00',
       },
@@ -71,6 +72,13 @@ describe('parseSwitchesForm (#28 item 9)', () => {
     assert.equal(off.ok && off.value.ownVoiceEnabled, false);
   });
 
+  it('keeps the Razorpay switch off unless it was sent', () => {
+    const off = parseSwitchesForm(form({ ...BASE }));
+    const on = parseSwitchesForm(form({ ...BASE, razorpayUcbEnabled: 'on' }));
+    assert.equal(off.ok && off.value.razorpayUcbEnabled, false);
+    assert.equal(on.ok && on.value.razorpayUcbEnabled, true);
+  });
+
   it('needs the revision it was loaded with', () => {
     const parsed = parseSwitchesForm(form({ updatedBy: 'Mehul' }));
     assert.equal(parsed.ok, false);
@@ -79,6 +87,15 @@ describe('parseSwitchesForm (#28 item 9)', () => {
 });
 
 describe('describeChange', () => {
+  it('logs the Razorpay switch', () => {
+    assert.deepEqual(describeChange({ razorpay_ucb: false }, { razorpay_ucb: true }), [
+      'Razorpay in India (Android) on',
+    ]);
+    assert.deepEqual(describeChange({ razorpay_ucb: true }, { razorpay_ucb: false }), [
+      'Razorpay in India (Android) off',
+    ]);
+  });
+
   it('says what was turned on or off, and what was edited', () => {
     const before = {
       maintenance_enabled: false,

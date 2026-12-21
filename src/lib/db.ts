@@ -324,11 +324,27 @@ export async function updateAppSwitches(input: AppSwitchesUpdate): Promise<'save
         where table_schema = 'public' and table_name = 'app_switches'
           and column_name = 'own_voice_enabled'`,
     );
+    // Razorpay the same way: only once the 20261221120000 migration added the column.
+    const { rowCount: hasRazorpay } = await client.query(
+      `select 1 from information_schema.columns
+        where table_schema = 'public' and table_name = 'app_switches'
+          and column_name = 'razorpay_ucb'`,
+    );
+    const extra: unknown[] = [];
+    let extraSet = '';
+    if (hasOwnVoice) {
+      extra.push(input.ownVoiceEnabled);
+      extraSet += `, own_voice_enabled = $${8 + extra.length}`;
+    }
+    if (hasRazorpay) {
+      extra.push(input.razorpayUcbEnabled);
+      extraSet += `, razorpay_ucb = $${8 + extra.length}`;
+    }
     const result = await client.query(
       `update public.app_switches
           set maintenance_enabled = $1, maintenance_message = $2, ambient_music_enabled = $3,
               generation_paused = $4, generation_paused_message = $5, tts_provider = $6,
-              updated_by = $7${hasOwnVoice ? ', own_voice_enabled = $9' : ''}
+              updated_by = $7${extraSet}
         where id = 1 and updated_at = $8::timestamptz`,
       [
         input.maintenanceEnabled,
@@ -339,7 +355,7 @@ export async function updateAppSwitches(input: AppSwitchesUpdate): Promise<'save
         input.ttsProvider,
         input.updatedBy,
         input.revision,
-        ...(hasOwnVoice ? [input.ownVoiceEnabled] : []),
+        ...extra,
       ],
     );
     await client.query('commit');
