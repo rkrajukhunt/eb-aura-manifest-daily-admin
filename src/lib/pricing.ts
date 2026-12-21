@@ -31,6 +31,26 @@ export const PLANS: readonly Plan[] = [
   { key: 'annual', label: 'Annual', price: 49.99, days: 365, trialDays: 3 },
 ];
 
+/**
+ * The plan a store product id belongs to: "aura_premium_monthly" → Monthly.
+ * Matches by period word, so store-specific suffixes (":monthly-base",
+ * "_v2") still resolve. Null for an id we can't place.
+ */
+export function planForProduct(productId: string | null | undefined): Plan | null {
+  if (!productId) return null;
+  const id = productId.toLowerCase();
+  if (/week/.test(id)) return PLANS.find((p) => p.key === 'weekly') ?? null;
+  if (/month/.test(id)) return PLANS.find((p) => p.key === 'monthly') ?? null;
+  if (/annual|year/.test(id)) return PLANS.find((p) => p.key === 'annual') ?? null;
+  return null;
+}
+
+/** "$14.99 / month": the plan's US list price, not what this user paid. */
+export function planPriceLabel(plan: Plan): string {
+  const per = { weekly: 'week', monthly: 'month', annual: 'year' }[plan.key];
+  return `$${plan.price.toFixed(2)} / ${per}`;
+}
+
 /** Margin a typical paying user should keep after AI cost, under any offer. */
 export const TARGET_MARGIN = 0.7;
 /** Never suggest more off than this, however cheap the AI is: price anchors matter. */
