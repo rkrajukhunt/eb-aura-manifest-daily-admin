@@ -113,6 +113,10 @@ export const APP_SUBSCRIPTION_EVENTS = [
   'SYNC',
   'SYNC_CANCELLED',
   'SYNC_FREE',
+  // Razorpay: the two a person causes at checkout. Renewals, halts, cancels and
+  // refunds are the processor acting on its own schedule, like the store's.
+  'RAZORPAY_TRIAL',
+  'RAZORPAY_ACTIVATED',
 ] as const;
 
 const SUBSCRIPTION_EVENT_LABELS: Record<string, string> = {
@@ -129,6 +133,16 @@ const SUBSCRIPTION_EVENT_LABELS: Record<string, string> = {
   EXPIRATION: 'Subscription expired',
   BILLING_ISSUE: 'Billing issue',
   TRANSFER: 'Subscription transferred',
+  // Razorpay (Android in India, Google Play user choice billing): every
+  // last_event the backend's razorpay-billing.service.ts writes.
+  RAZORPAY_TRIAL: 'Started a trial (Razorpay)',
+  RAZORPAY_ACTIVATED: 'Subscribed (Razorpay)',
+  RAZORPAY_RENEWAL: 'Renewed (Razorpay)',
+  RAZORPAY_RESUMED: 'Payments resumed (Razorpay)',
+  RAZORPAY_PAYMENT_PENDING: 'Razorpay payment pending',
+  RAZORPAY_HALTED: 'Razorpay payments failed',
+  RAZORPAY_CANCELLED: 'Cancelled (Razorpay)',
+  RAZORPAY_REFUND: 'Refunded (Razorpay)',
 };
 
 /**

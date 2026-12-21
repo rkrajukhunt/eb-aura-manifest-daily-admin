@@ -6,6 +6,7 @@ import {
   ACTIONS,
   activityUnionSql,
   actionInfo,
+  APP_SUBSCRIPTION_EVENTS,
   describeAction,
   isActionKey,
 } from './activity.ts';
@@ -159,8 +160,7 @@ describe('onboarding lists are one event, not one per row (2026-12-21)', () => {
   // who picked 12 off-limits topics showed as 12 "Added a never-include word"
   // lines; it was one answer.
   const sql = activityUnionSql({ includeSystem: false, userParam: 1 });
-  const source = (action: string) =>
-    sources(sql).filter((s) => s.includes(`'${action}'`));
+  const source = (action: string) => sources(sql).filter((s) => s.includes(`'${action}'`));
 
   it('folds the onboarding off-limits answer into one counted event', () => {
     const [grouped] = source('offlimits_answered');
@@ -197,5 +197,33 @@ describe('onboarding lists are one event, not one per row (2026-12-21)', () => {
     );
     assert.equal(describeAction('people_answered', '1'), 'Named people in onboarding (1 person)');
     assert.equal(describeAction('people_answered', '3'), 'Named people in onboarding (3 people)');
+  });
+});
+
+describe('Razorpay subscription events (2026-12-21)', () => {
+  const LABELS: Record<string, string> = {
+    RAZORPAY_TRIAL: 'Started a trial (Razorpay)',
+    RAZORPAY_ACTIVATED: 'Subscribed (Razorpay)',
+    RAZORPAY_RENEWAL: 'Renewed (Razorpay)',
+    RAZORPAY_RESUMED: 'Payments resumed (Razorpay)',
+    RAZORPAY_PAYMENT_PENDING: 'Razorpay payment pending',
+    RAZORPAY_HALTED: 'Razorpay payments failed',
+    RAZORPAY_CANCELLED: 'Cancelled (Razorpay)',
+    RAZORPAY_REFUND: 'Refunded (Razorpay)',
+  };
+
+  it('every event the backend writes has a plain-words label', () => {
+    for (const [event, label] of Object.entries(LABELS)) {
+      assert.equal(describeAction('subscription_store', event), label);
+      assert.equal(describeAction('subscription_app', event), label);
+    }
+  });
+
+  it('only checkout events count as the app’s doing, not renewals or halts', () => {
+    const app = APP_SUBSCRIPTION_EVENTS as readonly string[];
+    assert.ok(app.includes('RAZORPAY_TRIAL') && app.includes('RAZORPAY_ACTIVATED'));
+    for (const event of ['RAZORPAY_RENEWAL', 'RAZORPAY_HALTED', 'RAZORPAY_REFUND']) {
+      assert.ok(!app.includes(event));
+    }
   });
 });

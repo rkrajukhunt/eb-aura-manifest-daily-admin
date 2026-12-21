@@ -27,6 +27,10 @@ export interface AppSwitchesRow {
   ownVoiceEnabled: boolean;
   /** False before the backend's 20261201010000 migration: the switch can't be saved yet. */
   ownVoiceAvailable: boolean;
+  /** Razorpay + Google's choice screen for Android in India. Default off. */
+  razorpayUcbEnabled: boolean;
+  /** False before the Razorpay migration (20261221120000): the switch can't be saved yet. */
+  razorpayUcbAvailable: boolean;
   updatedBy: string | null;
   updatedAt: string;
   /** `updated_at::text`, for the optimistic save (like AppConfigRow.revision). */
@@ -41,6 +45,7 @@ export interface AppSwitchesUpdate {
   generationPausedMessage: string | null;
   ttsProvider: SwitchTtsProvider | null;
   ownVoiceEnabled: boolean;
+  razorpayUcbEnabled: boolean;
   updatedBy: string;
   revision: string;
 }
@@ -108,6 +113,7 @@ export function parseSwitchesForm(form: FormLike): ParsedSwitches {
       generationPausedMessage: generationPausedMessage || null,
       ttsProvider,
       ownVoiceEnabled: checked(form, 'ownVoiceEnabled'),
+      razorpayUcbEnabled: checked(form, 'razorpayUcbEnabled'),
       updatedBy,
       revision,
     },
@@ -127,6 +133,7 @@ export function describeChange(
   flip('ambient_music_enabled', 'Ambient music on', 'Ambient music off');
   flip('generation_paused', 'New generation paused', 'New generation resumed');
   flip('own_voice_enabled', 'Own voice on', 'Own voice off');
+  flip('razorpay_ucb', 'Razorpay in India (Android) on', 'Razorpay in India (Android) off');
   if (before.tts_provider !== after.tts_provider) {
     const name = (value: unknown) =>
       typeof value === 'string' && value in TTS_PROVIDER_LABELS

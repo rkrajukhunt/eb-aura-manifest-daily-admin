@@ -38,6 +38,11 @@ import {
   formatPercent,
 } from '@/lib/format';
 import { countryFlag, installLocation } from '@/lib/location';
+import {
+  externalTransactionKindLabel,
+  isOverdueReport,
+  razorpaySubscriptionUrl,
+} from '@/lib/razorpay';
 import { USER_SOURCE_LABELS, userSource } from '@/lib/user-source';
 import type { UserPageData } from '@/lib/loaders';
 import {
@@ -150,7 +155,7 @@ export function UserView({ id }: { id: string }) {
 
 function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages }) {
   const { user, ai, voice } = data;
-  const { profile, subscription, counts, timeZone } = user;
+  const { profile, subscription, razorpay, counts, timeZone } = user;
   const now = Date.parse(user.generatedAt);
   // Her most recently seen install: shown next to failed or stuck jobs (#30).
   const latestDevice = user.recentDevices?.[0] ?? null;
@@ -309,7 +314,9 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
                     label: 'Store',
                     value: subscription.is_sandbox
                       ? 'Sandbox — a test purchase (App Review, TestFlight or a Play tester); no money changed hands'
-                      : 'Production',
+                      : subscription.store === 'razorpay'
+                        ? 'Razorpay (Android in India, Google Play user choice billing)'
+                        : 'Production',
                   },
                   {
                     label: 'Internal',
@@ -373,6 +380,74 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
               <EmptyState title="Free — no subscription record" />
             )}
           </SectionCard>
+
+          {razorpay && (razorpay.subscriptions.length > 0 || razorpay.transactions.length > 0) ? (
+            <SectionCard title="Razorpay">
+              <ListRows>
+                {razorpay.subscriptions.map((sub) => (
+                  <ListRow
+                    key={sub.id}
+                    meta={<Time iso={sub.created_at} timeZone={timeZone} now={now} />}
+                  >
+                    <span className="flex flex-wrap items-center gap-2">
+                      <a
+                        className="inline-flex items-center gap-1 font-mono text-xs underline-offset-4 hover:underline"
+                        href={razorpaySubscriptionUrl(sub.id)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {sub.id}
+                        <ExternalLink className="size-3" />
+                      </a>
+                      <CopyButton value={sub.id} />
+                      <Badge variant="outline">{sub.status}</Badge>
+                      {sub.is_test ? <Badge variant="outline">Test mode</Badge> : null}
+                      <span className="text-muted-foreground">
+                        {sub.plan} · ₹{formatNumber(sub.amount_paise / 100)} ·{' '}
+                        {sub.trial && sub.paid_count === 0
+                          ? 'on trial'
+                          : `${formatNumber(sub.paid_count)} paid`}
+                        {sub.current_end
+                          ? ` · access to ${formatDateTime(sub.current_end, timeZone)}`
+                          : ''}
+                      </span>
+                    </span>
+                  </ListRow>
+                ))}
+              </ListRows>
+              {razorpay.transactions.length > 0 ? (
+                <>
+                  <p className="mt-3 mb-1 text-sm font-medium">Reports to Google (24 h deadline)</p>
+                  <ListRows>
+                    {razorpay.transactions.map((tx) => {
+                      const overdue = isOverdueReport(tx, now);
+                      return (
+                        <ListRow
+                          key={tx.id}
+                          top
+                          meta={<Time iso={tx.created_at} timeZone={timeZone} now={now} />}
+                        >
+                          <span className={overdue ? 'font-medium text-destructive' : undefined}>
+                            {externalTransactionKindLabel(tx.kind)} ·{' '}
+                            <Badge
+                              variant={
+                                overdue || tx.status === 'failed' ? 'destructive' : 'outline'
+                              }
+                            >
+                              {tx.status}
+                            </Badge>
+                            {overdue ? ' · pending over 12 h' : ''}
+                            {tx.attempts > 0 ? ` · ${formatNumber(tx.attempts)} tries` : ''}
+                          </span>
+                          {tx.last_error ? <SubLine>{tx.last_error}</SubLine> : null}
+                        </ListRow>
+                      );
+                    })}
+                  </ListRows>
+                </>
+              ) : null}
+            </SectionCard>
+          ) : null}
 
           <SectionCard title="Profile">
             <KeyValues
