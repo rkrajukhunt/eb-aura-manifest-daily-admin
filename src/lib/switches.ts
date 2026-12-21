@@ -149,3 +149,35 @@ export function describeChange(
   }
   return lines;
 }
+
+/** Which confirm dialogs a save needs, in the order they are shown. */
+export function pendingConfirms(
+  next: { generationPaused: boolean; razorpayUcbEnabled: boolean },
+  saved: { generationPaused: boolean; razorpayUcbEnabled: boolean },
+): ('pause' | 'razorpay')[] {
+  const list: ('pause' | 'razorpay')[] = [];
+  if (next.generationPaused && !saved.generationPaused) list.push('pause');
+  if (next.razorpayUcbEnabled && !saved.razorpayUcbEnabled) list.push('razorpay');
+  return list;
+}
+
+/**
+ * The optional columns of the switches update: each is written only when the
+ * database has it. $1-$8 are fixed (revision is $8), so these start at $9.
+ */
+export function optionalSwitchColumns(
+  input: { ownVoiceEnabled: boolean; razorpayUcbEnabled: boolean },
+  has: { ownVoice: boolean; razorpay: boolean },
+): { set: string; params: boolean[] } {
+  const params: boolean[] = [];
+  let set = '';
+  if (has.ownVoice) {
+    params.push(input.ownVoiceEnabled);
+    set += `, own_voice_enabled = $${8 + params.length}`;
+  }
+  if (has.razorpay) {
+    params.push(input.razorpayUcbEnabled);
+    set += `, razorpay_ucb = $${8 + params.length}`;
+  }
+  return { set, params };
+}

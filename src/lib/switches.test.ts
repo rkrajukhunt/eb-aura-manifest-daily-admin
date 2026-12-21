@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { describeChange, parseSwitchesForm, SWITCH_MESSAGE_MAX } from './switches.ts';
+import {
+  describeChange,
+  optionalSwitchColumns,
+  parseSwitchesForm,
+  pendingConfirms,
+  SWITCH_MESSAGE_MAX,
+} from './switches.ts';
 
 function form(values: Record<string, string>) {
   return { get: (name: string) => values[name] ?? null };
@@ -135,5 +141,46 @@ describe('describeChange', () => {
 
   it('says nothing for no change', () => {
     assert.deepEqual(describeChange({ generation_paused: true }, { generation_paused: true }), []);
+  });
+});
+
+describe('pendingConfirms', () => {
+  const off = { generationPaused: false, razorpayUcbEnabled: false };
+  it('asks for both, pause first, when one save does both', () => {
+    assert.deepEqual(pendingConfirms({ generationPaused: true, razorpayUcbEnabled: true }, off), [
+      'pause',
+      'razorpay',
+    ]);
+  });
+  it('asks only for what turns on, never for turning off', () => {
+    assert.deepEqual(pendingConfirms({ generationPaused: false, razorpayUcbEnabled: true }, off), [
+      'razorpay',
+    ]);
+    assert.deepEqual(
+      pendingConfirms(off, { generationPaused: true, razorpayUcbEnabled: true }),
+      [],
+    );
+  });
+});
+
+describe('optionalSwitchColumns parameter numbering', () => {
+  const input = { ownVoiceEnabled: true, razorpayUcbEnabled: false };
+  it('numbers from $9 across every column-presence combination', () => {
+    assert.deepEqual(optionalSwitchColumns(input, { ownVoice: false, razorpay: false }), {
+      set: '',
+      params: [],
+    });
+    assert.deepEqual(optionalSwitchColumns(input, { ownVoice: true, razorpay: false }), {
+      set: ', own_voice_enabled = $9',
+      params: [true],
+    });
+    assert.deepEqual(optionalSwitchColumns(input, { ownVoice: false, razorpay: true }), {
+      set: ', razorpay_ucb = $9',
+      params: [false],
+    });
+    assert.deepEqual(optionalSwitchColumns(input, { ownVoice: true, razorpay: true }), {
+      set: ', own_voice_enabled = $9, razorpay_ucb = $10',
+      params: [true, false],
+    });
   });
 });

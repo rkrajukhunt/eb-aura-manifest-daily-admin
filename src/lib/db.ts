@@ -6,7 +6,7 @@ import pg from 'pg';
 
 import { invalidateQueryCache } from './cache';
 import { ConfigError, dbConfig, webDbConfig, type DbConfig } from './env';
-import type { AppSwitchesUpdate } from './switches';
+import { optionalSwitchColumns, type AppSwitchesUpdate } from './switches';
 
 /**
  * The dashboard's only door into Aura's database — READ ONLY, with exactly
@@ -330,16 +330,10 @@ export async function updateAppSwitches(input: AppSwitchesUpdate): Promise<'save
         where table_schema = 'public' and table_name = 'app_switches'
           and column_name = 'razorpay_ucb'`,
     );
-    const extra: unknown[] = [];
-    let extraSet = '';
-    if (hasOwnVoice) {
-      extra.push(input.ownVoiceEnabled);
-      extraSet += `, own_voice_enabled = $${8 + extra.length}`;
-    }
-    if (hasRazorpay) {
-      extra.push(input.razorpayUcbEnabled);
-      extraSet += `, razorpay_ucb = $${8 + extra.length}`;
-    }
+    const { set: extraSet, params: extra } = optionalSwitchColumns(input, {
+      ownVoice: Boolean(hasOwnVoice),
+      razorpay: Boolean(hasRazorpay),
+    });
     const result = await client.query(
       `update public.app_switches
           set maintenance_enabled = $1, maintenance_message = $2, ambient_music_enabled = $3,

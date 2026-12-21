@@ -25,6 +25,7 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import {
+  pendingConfirms,
   SWITCH_MESSAGE_MAX,
   TTS_PROVIDER_LABELS,
   TTS_PROVIDERS,
@@ -111,15 +112,11 @@ export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
       razorpayUcbEnabled: row.razorpayUcbEnabled,
     } satisfies Values,
     onSubmit: ({ value }) => {
-      if (value.generationPaused && !row.generationPaused) {
-        setConfirming(value);
-        return;
-      }
-      if (value.razorpayUcbEnabled && !row.razorpayUcbEnabled) {
-        setConfirmingRazorpay(value);
-        return;
-      }
-      save(value);
+      // Each dialog hands over to the next, so a money switch never saves unasked.
+      const [first] = pendingConfirms(value, row);
+      if (first === 'pause') setConfirming(value);
+      else if (first === 'razorpay') setConfirmingRazorpay(value);
+      else save(value);
     },
   });
 
@@ -342,7 +339,11 @@ export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                if (confirming) save(confirming);
+                if (confirming) {
+                  if (pendingConfirms(confirming, row).includes('razorpay')) {
+                    setConfirmingRazorpay(confirming);
+                  } else save(confirming);
+                }
                 setConfirming(null);
               }}
             >

@@ -16,15 +16,18 @@ export function razorpaySubscriptionUrl(id: string): string {
   return `https://dashboard.razorpay.com/app/subscriptions/${encodeURIComponent(id)}`;
 }
 
-/** A report still `pending` after 12 h is at risk of missing Google's 24 h deadline. */
+/**
+ * A report still `pending` within 12 h of its deadline (`due_at`, created + 24 h),
+ * or past it, is at risk of missing Google's deadline.
+ */
 export function isOverdueReport(
-  row: { status: string; created_at: string },
+  row: { status: string; due_at: string },
   now: number = Date.now(),
 ): boolean {
   if (row.status !== 'pending') return false;
-  const created = Date.parse(row.created_at);
-  if (Number.isNaN(created)) return false;
-  return now - created > PENDING_REPORT_WARN_HOURS * 3_600_000;
+  const due = Date.parse(row.due_at);
+  if (Number.isNaN(due)) return false;
+  return now > due - PENDING_REPORT_WARN_HOURS * 3_600_000;
 }
 
 export const EXTERNAL_TRANSACTION_KIND_LABELS: Record<string, string> = {

@@ -401,7 +401,11 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
                       </a>
                       <CopyButton value={sub.id} />
                       <Badge variant="outline">{sub.status}</Badge>
-                      {sub.is_test ? <Badge variant="outline">Test mode</Badge> : null}
+                      {sub.is_test ? (
+                        <Badge variant="outline">
+                          Test mode — switch Razorpay dashboard to Test
+                        </Badge>
+                      ) : null}
                       <span className="text-muted-foreground">
                         {sub.plan} · ₹{formatNumber(sub.amount_paise / 100)} ·{' '}
                         {sub.trial && sub.paid_count === 0
@@ -436,7 +440,7 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
                             >
                               {tx.status}
                             </Badge>
-                            {overdue ? ' · pending over 12 h' : ''}
+                            {overdue ? ' · due within 12 h' : ''}
                             {tx.attempts > 0 ? ` · ${formatNumber(tx.attempts)} tries` : ''}
                           </span>
                           {tx.last_error ? <SubLine>{tx.last_error}</SubLine> : null}
