@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { isOverdueReport, razorpaySubscriptionUrl } from './razorpay.ts';
+import {
+  isOverdueReport,
+  razorpaySubscriptionUrl,
+  webhookEntityIds,
+  webhookFailureNeedsAttention,
+  webhookFailureStateLabel,
+} from './razorpay.ts';
 
 const NOW = Date.parse('2026-12-21T12:00:00Z');
 const hoursFromNow = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -31,5 +37,45 @@ describe('isOverdueReport', () => {
   });
   it('ignores an unreadable date', () => {
     assert.equal(isOverdueReport({ status: 'pending', due_at: 'nope' }, NOW), false);
+  });
+});
+
+describe('webhook failures', () => {
+  const ago = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+
+  it('flags a given-up row, whatever its age', () => {
+    assert.equal(webhookFailureNeedsAttention({ status: 'failed', created_at: ago(0) }, NOW), true);
+  });
+  it('flags a pending row older than an hour, not a fresh one', () => {
+    assert.equal(
+      webhookFailureNeedsAttention({ status: 'pending', created_at: ago(2) }, NOW),
+      true,
+    );
+    assert.equal(
+      webhookFailureNeedsAttention({ status: 'pending', created_at: ago(0.5) }, NOW),
+      false,
+    );
+  });
+  it('never flags a resolved row, and ignores an unreadable date', () => {
+    assert.equal(webhookFailureNeedsAttention({ status: 'done', created_at: ago(99) }, NOW), false);
+    assert.equal(webhookFailureNeedsAttention({ status: 'pending', created_at: 'x' }, NOW), false);
+  });
+  it('collects the subject and the body ids once', () => {
+    assert.deepEqual(
+      webhookEntityIds('sub_1', {
+        payload: {
+          subscription: { entity: { id: 'sub_1' } },
+          payment: { entity: { id: 'pay_9' } },
+        },
+      }),
+      ['sub_1', 'pay_9'],
+    );
+    assert.deepEqual(webhookEntityIds(null, null), []);
+    assert.deepEqual(webhookEntityIds(null, { payload: 'nope' }), []);
+  });
+  it('labels the state', () => {
+    assert.equal(webhookFailureStateLabel({ status: 'failed' }), 'Given up');
+    assert.equal(webhookFailureStateLabel({ status: 'done' }), 'Resolved');
+    assert.equal(webhookFailureStateLabel({ status: 'pending' }), 'Retrying');
   });
 });

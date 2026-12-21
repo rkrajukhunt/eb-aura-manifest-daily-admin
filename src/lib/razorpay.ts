@@ -39,3 +39,53 @@ export const EXTERNAL_TRANSACTION_KIND_LABELS: Record<string, string> = {
 export function externalTransactionKindLabel(kind: string): string {
   return EXTERNAL_TRANSACTION_KIND_LABELS[kind] ?? kind;
 }
+
+// ---------------------------------------------------------------------------
+// Failed Razorpay webhooks (`razorpay_webhook_failures`, written by the backend)
+// ---------------------------------------------------------------------------
+
+/** An unresolved failure older than this is shown in red. */
+export const WEBHOOK_FAILURE_STALE_HOURS = 1;
+
+export interface WebhookFailureLike {
+  status: string;
+  created_at: string;
+}
+
+/** `failed` = the backend gave up after 72 h and left it for manual follow-up. */
+export function webhookFailureGivenUp(row: Pick<WebhookFailureLike, 'status'>): boolean {
+  return row.status === 'failed';
+}
+
+/** Red: given up, or still unresolved more than an hour after it first failed. */
+export function webhookFailureNeedsAttention(
+  row: WebhookFailureLike,
+  now: number = Date.now(),
+): boolean {
+  if (webhookFailureGivenUp(row)) return true;
+  if (row.status !== 'pending') return false;
+  const created = Date.parse(row.created_at);
+  if (Number.isNaN(created)) return false;
+  return now - created > WEBHOOK_FAILURE_STALE_HOURS * 3_600_000;
+}
+
+/** The Razorpay ids carried in the webhook body (`subscription`, `payment`), for the page. */
+export function webhookEntityIds(subject: string | null, body: unknown): string[] {
+  const ids = new Set<string>();
+  if (subject) ids.add(subject);
+  const payload = (body as { payload?: Record<string, { entity?: { id?: unknown } } | undefined> })
+    ?.payload;
+  if (payload && typeof payload === 'object') {
+    for (const key of ['subscription', 'payment']) {
+      const id = payload[key]?.entity?.id;
+      if (typeof id === 'string' && id) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
+export function webhookFailureStateLabel(row: { status: string }): string {
+  if (row.status === 'failed') return 'Given up';
+  if (row.status === 'done') return 'Resolved';
+  return 'Retrying';
+}

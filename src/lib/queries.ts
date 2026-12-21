@@ -4390,3 +4390,47 @@ export async function getMomentFeedback(params: { range: FeedbackRange }): Promi
     }),
   );
 }
+
+// ---------------------------------------------------------------------------
+// Failed Razorpay webhooks (read-only list)
+// ---------------------------------------------------------------------------
+
+export interface RazorpayWebhookFailureRow {
+  id: string;
+  event: string;
+  subject: string | null;
+  body: unknown;
+  status: 'pending' | 'done' | 'failed';
+  attempts: number;
+  last_error: string | null;
+  next_attempt_at: string;
+  resolved_at: string | null;
+  created_at: string;
+}
+
+export interface RazorpayFailuresResult {
+  generatedAt: string;
+  timeZone: string;
+  /** False until migration 20261221130000_razorpay_retries has run. */
+  available: boolean;
+  rows: RazorpayWebhookFailureRow[];
+}
+
+export async function getRazorpayFailures(): Promise<RazorpayFailuresResult> {
+  return cachedQuery('razorpay-failures', () =>
+    readOnly(async (query, { timeZone }) => {
+      const generatedAt = new Date().toISOString();
+      if (!(await tableExists(query, 'public.razorpay_webhook_failures'))) {
+        return { generatedAt, timeZone, available: false, rows: [] };
+      }
+      const rows = await query<RazorpayWebhookFailureRow>(
+        `select id, event, subject, body, status, attempts, last_error,
+                next_attempt_at, resolved_at, created_at
+           from public.razorpay_webhook_failures
+          order by created_at desc, id desc
+          limit 200`,
+      );
+      return { generatedAt, timeZone, available: true, rows };
+    }),
+  );
+}
