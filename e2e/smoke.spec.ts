@@ -9,6 +9,7 @@ const APIS = [
   'activity',
   'subscriptions',
   'jobs',
+  'razorpay-failures',
   'funnel',
   'quality',
   'feedback',

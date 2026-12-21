@@ -19,6 +19,7 @@ export const REFRESH_GROUPS = {
   'user-data': ['user-data'],
   subscriptions: ['subscriptions'],
   jobs: ['jobs'],
+  'razorpay-failures': ['razorpay-failures'],
   funnel: ['funnel'],
   quality: ['quality'],
   ratings: ['ratings'],

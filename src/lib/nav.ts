@@ -13,6 +13,7 @@ import {
   LibraryBig,
   LifeBuoy,
   Megaphone,
+  ReceiptText,
   MessageSquareWarning,
   Mic,
   Settings2,
@@ -61,6 +62,7 @@ export const NAV: { label: string; links: NavLink[] }[] = [
     links: [
       { href: '/support', label: 'Support', icon: LifeBuoy },
       { href: '/app-config', label: 'App versions & switches', icon: Settings2 },
+      { href: '/razorpay-failures', label: 'Razorpay failures', icon: ReceiptText },
       { href: '/voices', label: 'Voices', icon: AudioLines },
       { href: '/music', label: 'Music', icon: Music },
       { href: '/library', label: 'Library', icon: LibraryBig },
