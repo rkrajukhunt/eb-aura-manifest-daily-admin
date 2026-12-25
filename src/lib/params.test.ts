@@ -279,12 +279,19 @@ describe('format', () => {
 
 describe('parseUserDetailParams (#64)', () => {
   it('starts every list on page 1', () => {
-    assert.deepEqual(parseUserDetailParams({}), { timeline: 1, jobs: 1, sessions: 1, devices: 1 });
+    assert.deepEqual(parseUserDetailParams({}), {
+      timeline: 1,
+      system: 1,
+      jobs: 1,
+      sessions: 1,
+      devices: 1,
+    });
   });
 
   it('reads each list from its own param, so paging one keeps the others', () => {
     assert.deepEqual(parseUserDetailParams({ timeline: '3', jobs: '2', page: '9' }), {
       timeline: 3,
+      system: 1,
       jobs: 2,
       sessions: 1,
       devices: 1,
@@ -298,7 +305,13 @@ describe('parseUserDetailParams (#64)', () => {
       sessions: '1; drop table users',
       devices: '1e9',
     });
-    assert.deepEqual(p, { timeline: 1, jobs: 1, sessions: 1, devices: 1 });
+    assert.deepEqual(p, {
+      timeline: 1,
+      system: 1,
+      jobs: 1,
+      sessions: 1,
+      devices: 1,
+    });
     assert.equal(parseUserDetailParams({ jobs: ['4', '7'] }).jobs, 4);
   });
 });

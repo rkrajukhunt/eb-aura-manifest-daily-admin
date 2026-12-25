@@ -41,6 +41,7 @@ describe('activityUnionSql', () => {
     assert.ok(sources(all).length > sources(userOnly).length);
     assert.doesNotMatch(userOnly, /'notification_sent'/);
     assert.doesNotMatch(userOnly, /'subscription_store'/);
+    assert.doesNotMatch(userOnly, /'subscription_sync'/);
     assert.match(all, /'notification_sent'/);
     assert.match(all, /'subscription_store'/);
   });
@@ -81,9 +82,9 @@ describe('activityUnionSql', () => {
 });
 
 describe('action catalogue', () => {
-  it('only notifications sent and store-side billing are system events', () => {
+  it('only notifications sent, subscription syncs and store-side billing are system events', () => {
     const system = ACTION_KEYS.filter((key) => ACTIONS[key].system).sort();
-    assert.deepEqual(system, ['notification_sent', 'subscription_store']);
+    assert.deepEqual(system, ['notification_sent', 'subscription_store', 'subscription_sync']);
   });
 
   it('knows its own keys', () => {
@@ -197,6 +198,39 @@ describe('onboarding lists are one event, not one per row (2026-12-21)', () => {
     );
     assert.equal(describeAction('people_answered', '1'), 'Named people in onboarding (1 person)');
     assert.equal(describeAction('people_answered', '3'), 'Named people in onboarding (3 people)');
+  });
+});
+
+describe('backend work never counts as her activity (2026-12-25)', () => {
+  const SYNCS = ['STOREKIT_DIRECT_SYNC', 'SYNC', 'SYNC_CANCELLED', 'SYNC_FREE'];
+
+  it('a subscription sync is a system event: the scheduler writes it too', () => {
+    const userOnly = activityUnionSql({ includeSystem: false });
+    const app = APP_SUBSCRIPTION_EVENTS as readonly string[];
+    for (const event of SYNCS) {
+      assert.ok(!app.includes(event), event);
+      assert.doesNotMatch(userOnly, new RegExp(`'${event}'`));
+    }
+    assert.equal(
+      describeAction('subscription_sync', 'SYNC_FREE'),
+      'Synced subscription (no active plan)',
+    );
+  });
+
+  it('a purchase is still hers', () => {
+    assert.match(activityUnionSql({ includeSystem: false }), /'INITIAL_PURCHASE'/);
+  });
+
+  it('a sync is listed once, never also as a store event', () => {
+    const store = sources(activityUnionSql({ includeSystem: true })).find((s) =>
+      s.includes(`'subscription_store'`),
+    );
+    assert.ok(store);
+    for (const event of SYNCS) assert.match(store, new RegExp(`'${event}'`));
+  });
+
+  it('repairing a letter in the background does not move "Reached the paywall"', () => {
+    assert.doesNotMatch(activityUnionSql({ includeSystem: true }), /m\.updated_at, m\.played_at/);
   });
 });
 

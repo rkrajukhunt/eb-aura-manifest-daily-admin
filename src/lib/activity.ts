@@ -12,9 +12,10 @@
  * Two kinds of event:
  *   - user   — she did something in the app. These decide "last active" and
  *              every active-user count.
- *   - system — something happened TO her account (a push was sent, the store
- *              renewed or expired her plan). Shown in timelines for context,
- *              never counted as activity.
+ *   - system — something happened TO her account (a push was sent, the backend
+ *              re-read her subscription, the store renewed or expired her
+ *              plan). Listed apart from her own actions, never counted as
+ *              activity.
  *
  * Work the cron does on her behalf (the pregenerated daily moment, milestone
  * and winback letters) is deliberately absent: it says nothing about whether
@@ -78,6 +79,7 @@ export const ACTIONS = {
   paywall: { label: 'On the paywall', group: 'billing', system: false },
   subscription_app: { label: 'Subscription (in app)', group: 'billing', system: false },
   notification_sent: { label: 'Was sent a notification', group: 'notifications', system: true },
+  subscription_sync: { label: 'Synced subscription', group: 'billing', system: true },
   subscription_store: { label: 'Subscription (store)', group: 'billing', system: true },
 } as const satisfies Record<string, ActionInfo>;
 
@@ -99,25 +101,34 @@ export function actionInfo(key: string): ActionInfo {
 }
 
 /**
- * Subscription events the APP causes: a purchase made on the paywall, or one
- * of the backend's sync events, which the app triggers on purchase, restore and
- * entitlement refresh. Everything else in `subscription_state.last_event`
- * (RENEWAL, CANCELLATION, EXPIRATION, BILLING_ISSUE, TRANSFER…) is the store
+ * Subscription events SHE causes: a purchase made on the paywall. Everything
+ * else in `subscription_state.last_event` is a sync (below) or the store
+ * (RENEWAL, CANCELLATION, EXPIRATION, BILLING_ISSUE, TRANSFER…)
  * acting on its own schedule — she may not have opened the app at all.
  */
 export const APP_SUBSCRIPTION_EVENTS = [
   'INITIAL_PURCHASE',
   'NON_RENEWING_PURCHASE',
   'PRODUCT_CHANGE',
-  'STOREKIT_DIRECT_SYNC',
-  'SYNC',
-  'SYNC_CANCELLED',
-  'SYNC_FREE',
   // Razorpay: the two a person causes at checkout. (A webhook can write them too, so app
   // activity is over-counted slightly; accepted.) Renewals, halts, cancels and
   // refunds are the processor acting on its own schedule, like the store's.
   'RAZORPAY_TRIAL',
   'RAZORPAY_ACTIVATED',
+] as const;
+
+/**
+ * The backend re-reading her subscription from RevenueCat. The app can ask for
+ * it, but so do the scheduler (its premium check before each daily moment, the
+ * nightly expiry pass) and store webhooks, and the row doesn't say which. So a
+ * sync never proves she was in the app: counting it made people look active
+ * whenever a cron job checked their plan.
+ */
+export const SYNC_SUBSCRIPTION_EVENTS = [
+  'STOREKIT_DIRECT_SYNC',
+  'SYNC',
+  'SYNC_CANCELLED',
+  'SYNC_FREE',
 ] as const;
 
 const SUBSCRIPTION_EVENT_LABELS: Record<string, string> = {
@@ -200,6 +211,7 @@ export function describeAction(action: string, detail: string | null): string {
 
   switch (action) {
     case 'subscription_app':
+    case 'subscription_sync':
     case 'subscription_store':
       return SUBSCRIPTION_EVENT_LABELS[detail] ?? `Subscription: ${humanize(detail)}`;
     case 'signed_in':
@@ -240,7 +252,7 @@ export interface ActivityFilter {
   sinceParam?: number;
   /** Placeholder index ($n) of a user id, or none. */
   userParam?: number;
-  /** Include system events (notifications sent, store-side billing). */
+  /** Include system events (notifications sent, subscription syncs, store-side billing). */
   includeSystem: boolean;
 }
 
@@ -270,7 +282,9 @@ const STUCK_AT_PAYWALL = (userCol: string, atCol?: string) =>
    and not exists (select 1 from public.internal_accounts ia where ia.user_id = ${userCol})`;
 
 const userJobArtifacts = `('letter', 'ondemand', 'refine', 'affirmation_guided')`;
-const appSubscriptionEvents = `(${APP_SUBSCRIPTION_EVENTS.map((e) => `'${e}'`).join(', ')})`;
+const sqlList = (events: readonly string[]) => `(${events.map((e) => `'${e}'`).join(', ')})`;
+const appSubscriptionEvents = sqlList(APP_SUBSCRIPTION_EVENTS);
+const syncSubscriptionEvents = sqlList(SYNC_SUBSCRIPTION_EVENTS);
 
 /**
  * Every source yields exactly (user_id uuid, at timestamptz, action text,
@@ -472,14 +486,15 @@ const SOURCES: readonly Source[] = [
     // Builds before 2026-12-02 log nothing on the paywall. For a user who
     // never bought, the screen after her first letter IS the paywall: show
     // "Reached the paywall" one second after the last thing she did with the
-    // letter (ready, played, kept), so it reads as her latest step. Users
-    // with real paywall_events get those instead.
+    // letter (created, played, kept), so it reads as her latest step. Users
+    // with real paywall_events get those instead. `updated_at` is left out: the
+    // backend moves it too (a voice repair rewrites the letter's audio).
     actions: ['paywall'],
     sql: (w) =>
       `select r.user_id, r.at, 'paywall', 'reached'
        from (
          select m.user_id,
-                max(greatest(m.created_at, m.updated_at, m.played_at, m.completed_at, m.favorited_at))
+                max(greatest(m.created_at, m.played_at, m.completed_at, m.favorited_at))
                   + interval '1 second' as at
          from public.moments m
          where m.type = 'letter' and m.status = 'ready' and m.milestone_day is null
@@ -510,12 +525,21 @@ const SOURCES: readonly Source[] = [
        from public.notification_sends ns where ${w('ns.sent_at', 'ns.user_id')}`,
   },
   {
+    actions: ['subscription_sync'],
+    sql: (w) =>
+      `select s.user_id, s.last_event_at, 'subscription_sync', s.last_event
+       from public.subscription_state s
+       where ${w('s.last_event_at', 's.user_id')} and s.last_event in ${syncSubscriptionEvents}`,
+  },
+  {
     actions: ['subscription_store'],
     sql: (w) =>
       `select s.user_id, s.last_event_at, 'subscription_store', s.last_event
        from public.subscription_state s
        where ${w('s.last_event_at', 's.user_id')}
-         and (s.last_event is null or s.last_event not in ${appSubscriptionEvents})`,
+         and (s.last_event is null
+              or (s.last_event not in ${appSubscriptionEvents}
+                  and s.last_event not in ${syncSubscriptionEvents}))`,
   },
 ];
 

@@ -72,7 +72,7 @@ function listPages<K extends string>(raw: RawSearchParams, keys: readonly K[]): 
 // --- One user (#64) ------------------------------------------------------------
 
 /** The paginated lists on `/users/[id]`; each key is also its URL param. */
-export const USER_DETAIL_LISTS = ['timeline', 'jobs', 'sessions', 'devices'] as const;
+export const USER_DETAIL_LISTS = ['timeline', 'system', 'jobs', 'sessions', 'devices'] as const;
 export type UserDetailList = (typeof USER_DETAIL_LISTS)[number];
 export type UserDetailPages = Record<UserDetailList, number>;
 
