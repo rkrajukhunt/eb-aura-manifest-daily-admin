@@ -125,9 +125,10 @@ export interface InworldSettings {
   speed: number;
   pace?: number;
 }
+/** 0.9 is the speed the owner approved the first Inworld voices at (2026-12-25). Same as the backend's. */
 export const NEUTRAL_INWORLD: Required<InworldSettings> = {
   deliveryMode: 'BALANCED',
-  speed: DEFAULT_SPEED,
+  speed: 0.9,
   pace: DEFAULT_PACE,
 };
 
@@ -233,6 +234,12 @@ export function settingHelp(field: NumericSetting, vendor: Vendor): SettingHelp 
     higher: renamed(help.higher),
     lower: renamed(help.lower),
   };
+}
+
+/** What a number is on this vendor's voices when nobody has set it. */
+export function defaultNumber(field: NumericSetting, vendor: Vendor): number {
+  const defaults = { ...NEUTRAL_SETTINGS, ...(vendor === 'inworld' ? NEUTRAL_INWORLD : {}) };
+  return defaults[field];
 }
 
 /** Whether a voice is on its vendor's defaults (nothing of its own). */
@@ -381,16 +388,16 @@ export function parseVoiceForm(
     stability: NEUTRAL_SETTINGS.stability,
     similarityBoost: NEUTRAL_SETTINGS.similarityBoost,
     style: NEUTRAL_SETTINGS.style,
-    speed: NEUTRAL_SETTINGS.speed,
-    pace: NEUTRAL_SETTINGS.pace,
+    speed: defaultNumber('speed', vendor),
+    pace: defaultNumber('pace', vendor),
   };
   for (const field of VENDOR_SETTINGS[vendor]) {
     const help = settingHelp(field, vendor);
     const raw = values[field];
-    const value = raw === undefined || raw === '' ? NEUTRAL_SETTINGS[field] : Number(raw);
+    const value = raw === undefined || raw === '' ? defaultNumber(field, vendor) : Number(raw);
     if (!Number.isFinite(value) || value < help.min || value > help.max) {
       errors[field] =
-        `Between ${help.min} and ${help.max} (${NEUTRAL_SETTINGS[field]} is ${vendor === 'inworld' ? 'the' : 'ElevenLabs’'} default).`;
+        `Between ${help.min} and ${help.max} (${defaultNumber(field, vendor)} is ${vendor === 'inworld' ? 'the' : 'ElevenLabs’'} default).`;
     }
     numbers[field] = value;
   }
