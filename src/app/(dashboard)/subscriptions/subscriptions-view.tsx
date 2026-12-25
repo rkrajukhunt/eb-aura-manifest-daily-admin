@@ -53,7 +53,7 @@ export function SubscriptionsView() {
     <PageBody>
       <PageHeader
         title="Subscriptions"
-        description="From the subscription mirror (RevenueCat webhooks). Sandbox purchases and internal accounts are kept out of every number except Test. For the full event history, open the customer in RevenueCat."
+        description="From the subscription mirror (RevenueCat webhooks). Sandbox purchases and team accounts are kept out of every number except Test, unless the team member pays for a real plan (badge: Team). For the full event history, open the customer in RevenueCat."
       />
       {data ? (
         <>
@@ -206,6 +206,7 @@ function rowColumns(data: Subscriptions): ColumnDef<Row>[] {
         <span className="flex flex-wrap items-center gap-1">
           <PlanBadge plan={row.original.plan} />
           {row.original.is_sandbox ? <Badge variant="outline">Sandbox</Badge> : null}
+          {row.original.is_internal ? <Badge variant="outline">Team</Badge> : null}
           {row.original.store === 'razorpay' ? <Badge variant="secondary">Razorpay</Badge> : null}
           {row.original.last_event === 'BILLING_ISSUE' ||
           row.original.last_event === 'RAZORPAY_HALTED' ? (

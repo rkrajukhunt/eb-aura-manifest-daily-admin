@@ -2197,7 +2197,8 @@ export async function getUserData(
 
 /**
  * A user who is not a customer: internal account or store sandbox purchase —
- * the same rule as the "Test" plan (#14). Over a uuid column expression.
+ * a team account stays out here even when its own subscription is real and paid,
+ * which the plan rule (plan.ts) shows as Premium. Over a uuid column expression.
  */
 function testAccountSql(userCol: string): string {
   return `(exists (select 1 from public.internal_accounts ia where ia.user_id = ${userCol})
@@ -2848,6 +2849,8 @@ export interface SubscriptionRow {
   last_event_at: string | null;
   lapsed_at: string | null;
   is_sandbox: boolean;
+  /** Listed in `internal_accounts`: someone on the team. */
+  is_internal: boolean;
   rc_app_user_id: string | null;
   /** `subscription_state.store`: 'razorpay' or null (the stores through RevenueCat). */
   store: 'razorpay' | null;
@@ -2877,6 +2880,7 @@ const SUBSCRIPTION_ROWS_CTE = `sub_rows as (
   select s.user_id, u.email::text as email, p.name, ${PLAN_SQL} as plan,
          s.product_id, s.period_type::text as period_type, s.expires_at, s.will_renew,
          s.last_event, s.last_event_at, s.lapsed_at, s.is_sandbox, s.rc_app_user_id, s.updated_at,
+         exists (select 1 from public.internal_accounts ia where ia.user_id = s.user_id) as is_internal,
          -- through to_jsonb: a database before the Razorpay migration has no store column
          to_jsonb(s) ->> 'store' as store
     from public.subscription_state s
@@ -2912,6 +2916,7 @@ export async function getSubscriptions(params: SubscriptionParams): Promise<Subs
         `with ${SUBSCRIPTION_ROWS_CTE}
          select r.user_id, r.email, r.name, r.plan, r.product_id, r.period_type, r.expires_at,
                 r.will_renew, r.last_event, r.last_event_at, r.lapsed_at, r.is_sandbox,
+                r.is_internal,
                 r.rc_app_user_id, r.store, count(*) over ()::int as total
            from sub_rows r
           where ${SEGMENT_SQL[params.segment]}

@@ -42,14 +42,14 @@ export const SUB_SEGMENT_LABELS: Record<SubSegment, string> = {
 };
 
 export const SUB_SEGMENT_HINTS: Record<SubSegment, string> = {
-  active: 'Premium or trial right now (real customers)',
+  active: 'Premium or trial right now, including real payments by the team',
   trial: 'On a free trial now',
   paying: 'Paid period, auto-renew on',
   cancelling: 'Turned off auto-renew; premium until the period ends',
   billing: 'The store (or Razorpay) is retrying a failed payment; access is kept meanwhile',
   expiring: 'Premium or trial that ends within 7 days',
   lapsed: 'Was premium, period ended',
-  test: 'Sandbox purchases and internal accounts, kept out of every number above',
+  test: 'Sandbox purchases and team accounts without a real paid plan, kept out of every number above',
 };
 
 /**

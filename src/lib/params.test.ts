@@ -171,6 +171,24 @@ describe('planStatus', () => {
     assert.equal(planStatus({ ...base, is_sandbox: false, is_internal: false }, now), 'premium');
   });
 
+  it('counts a team account with a live, paid store subscription as Premium', () => {
+    const team = {
+      ...base,
+      is_internal: true,
+      product_id: 'aura_premium_monthly',
+      expires_at: '2026-12-01T00:00:00Z',
+    };
+    assert.equal(planStatus(team, now), 'premium');
+    // Everything else on the team list is still Test.
+    assert.equal(planStatus({ ...team, is_sandbox: true }, now), 'test');
+    assert.equal(planStatus({ ...team, product_id: 'rc_promo_premium_custom' }, now), 'test');
+    assert.equal(planStatus({ ...team, product_id: null }, now), 'test');
+    assert.equal(planStatus({ ...team, period_type: 'trial' }, now), 'test');
+    assert.equal(planStatus({ ...team, expires_at: '2026-11-01T00:00:00Z' }, now), 'test');
+    assert.equal(planStatus({ ...team, expires_at: null }, now), 'test');
+    assert.equal(planStatus({ ...team, entitlement: 'free' }, now), 'test');
+  });
+
   it('treats free with a lapse as lapsed, and no row as free', () => {
     assert.equal(
       planStatus({ ...base, entitlement: 'free', lapsed_at: '2026-10-01T00:00:00Z' }, now),
