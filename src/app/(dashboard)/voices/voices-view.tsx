@@ -51,6 +51,7 @@ import {
   DELIVERY_MODES,
   GENDER_LABELS,
   GENDERS,
+  defaultNumber,
   isNeutral,
   NEUTRAL_INWORLD,
   NEUTRAL_SETTINGS,
@@ -708,8 +709,10 @@ function SoundSettings({
           <h3 className="text-sm font-medium">Sound</h3>
           <p className="text-xs text-muted-foreground">
             {neutral
-              ? `Neutral: ${vendorName}’s own settings, the voice exactly as ${vendorName} gives it.`
-              : `Changed from ${vendorName}’s own settings. Leave these alone for the neutral voice.`}
+              ? vendor === 'inworld'
+                ? 'Neutral: our Inworld defaults, balanced delivery at speed 0.9.'
+                : `Neutral: ${vendorName}’s own settings, the voice exactly as ${vendorName} gives it.`
+              : `Changed from the ${vendorName} defaults. Leave these alone for the neutral voice.`}
           </p>
         </div>
         <Button
@@ -720,7 +723,7 @@ function SoundSettings({
           onClick={onReset}
           title={
             vendor === 'inworld'
-              ? 'Back to Inworld’s defaults: balanced delivery, speed 1, pace 1.'
+              ? 'Back to our Inworld defaults: balanced delivery, speed 0.9, pace 1.'
               : 'Back to ElevenLabs’ defaults: stability 0.5, similarity 0.75, style 0, speed 1, speaker boost on, pace 1.'
           }
         >
@@ -765,7 +768,7 @@ function SoundSettings({
                 <span>
                   {help.label}{' '}
                   <span className="font-normal text-muted-foreground">
-                    ({help.min}–{help.max}, default {NEUTRAL_SETTINGS[field]})
+                    ({help.min}–{help.max}, default {defaultNumber(field, vendor)})
                   </span>
                 </span>
               }

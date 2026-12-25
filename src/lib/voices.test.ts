@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  defaultNumber,
   filterLibrary,
   isNeutral,
   NEUTRAL_SETTINGS,
@@ -205,6 +206,14 @@ test('an Inworld voice has Inworld settings and accepts its short ids', () => {
   assert.ok(!loud.ok && loud.errors.deliveryMode);
 });
 
+test('an Inworld voice with no speed set speaks at 0.9, an ElevenLabs one at 1', () => {
+  const { speed: _speed, ...noSpeed } = ashley;
+  const inworld = parseVoiceForm(noSpeed, 'edit', 'inworld');
+  assert.ok(inworld.ok && inworld.value.speed === 0.9);
+  assert.equal(defaultNumber('speed', 'inworld'), 0.9);
+  assert.equal(defaultNumber('speed', 'elevenlabs'), 1);
+});
+
 test('ElevenLabs still refuses a short id and a 1.4 speed', () => {
   const parsed = parseVoiceForm(ashley, 'edit', 'elevenlabs');
   assert.ok(!parsed.ok && parsed.errors.providerVoiceId && parsed.errors.speed);
@@ -219,7 +228,7 @@ test('an Inworld patch never carries an ElevenLabs setting', () => {
     provider: 'inworld',
     premium: false,
     isDefault: false,
-    voiceSettings: { deliveryMode: 'BALANCED', speed: 1, pace: 1 },
+    voiceSettings: { deliveryMode: 'BALANCED', speed: 0.9, pace: 1 },
     previewPath: null,
     updatedBy: null,
     updatedAt: null,
