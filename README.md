@@ -86,11 +86,12 @@ The full list lives in [`src/lib/activity.ts`](src/lib/activity.ts). An event co
 - **Affirmations:** revealed or saved one.
 - **Gratitude:** wrote an entry.
 - **Notifications:** opened one, turned on push.
-- **App-side subscription events:** a purchase, or the app's subscription sync.
+- **Purchases:** started a subscription, changed plan.
 
-These are **system events**. They appear in timelines, dimmed, but never count as activity:
+These are **system events**. They never count as activity. The user page lists them in their own **System activity** card, apart from **User activity**; the Activity page hides them unless you include them:
 
 - pushes sent;
+- subscription syncs (`SYNC`, `SYNC_FREE`, `SYNC_CANCELLED`): the backend re-reading the plan from RevenueCat. The app can trigger one, but so do the scheduler and store webhooks, and the row doesn't say which;
 - store-side billing events: `RENEWAL`, `CANCELLATION`, `EXPIRATION`, `BILLING_ISSUE` and similar. These happen on the store's schedule, not because she opened the app.
 
 These are **not activity at all**:

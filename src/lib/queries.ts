@@ -934,7 +934,10 @@ export interface UserDetail {
   sessions: Paged<SessionInfo>;
   jobs: Paged<JobRow>;
   prefs: NotificationPrefs | null;
+  /** What she did in the app. */
   timeline: Paged<TimelineEvent>;
+  /** What happened to her account: pushes, subscription syncs, store billing. */
+  systemTimeline: Paged<TimelineEvent>;
 }
 
 function emptyCounts(): UserCounts {
@@ -1101,7 +1104,7 @@ async function supportCheck(query: QueryFn, id: string): Promise<SupportCheck> {
 
 export async function getUser(
   id: string,
-  pages: UserDetailPages = { timeline: 1, jobs: 1, sessions: 1, devices: 1 },
+  pages: UserDetailPages = { timeline: 1, system: 1, jobs: 1, sessions: 1, devices: 1 },
 ): Promise<UserDetail | null> {
   if (!isUuid(id)) return null;
 
@@ -1119,6 +1122,8 @@ export async function getUser(
         prefs: NotificationPrefs | null;
         timeline: TimelineEvent[];
         timeline_total: number;
+        system_timeline: TimelineEvent[];
+        system_timeline_total: number;
       }>(
         `with user_act as materialized (
          select a.at, a.action, a.detail
@@ -1199,8 +1204,16 @@ export async function getUser(
        timeline_rows as (
          select a.at, a.action, a.detail
          from user_act a
+         where a.action not in (${SYSTEM_ACTIONS_SQL})
          order by a.at desc, a.action, a.detail
          limit $4 offset $5
+       ),
+       system_rows as (
+         select a.at, a.action, a.detail
+         from user_act a
+         where a.action in (${SYSTEM_ACTIONS_SQL})
+         order by a.at desc, a.action, a.detail
+         limit $4 offset $8
        )
        select
          (select row_to_json(profile_row) from profile_row) as profile,
@@ -1214,7 +1227,9 @@ export async function getUser(
          (select count(*)::int from public.generation_jobs where user_id = $1::uuid) as jobs_total,
          (select row_to_json(prefs_row) from prefs_row) as prefs,
          (select coalesce(jsonb_agg(timeline_rows order by timeline_rows.at desc, timeline_rows.action, timeline_rows.detail), '[]'::jsonb) from timeline_rows) as timeline,
-         (select count(*)::int from user_act) as timeline_total`,
+         (select count(*)::int from user_act a where a.action not in (${SYSTEM_ACTIONS_SQL})) as timeline_total,
+         (select coalesce(jsonb_agg(system_rows order by system_rows.at desc, system_rows.action, system_rows.detail), '[]'::jsonb) from system_rows) as system_timeline,
+         (select count(*)::int from user_act a where a.action in (${SYSTEM_ACTIONS_SQL})) as system_timeline_total`,
         [
           id,
           hoursAgo(WINDOW_HOURS['30d']),
@@ -1223,6 +1238,7 @@ export async function getUser(
           pageOffset(pages.timeline),
           pageOffset(pages.jobs),
           pageOffset(pages.sessions),
+          pageOffset(pages.system),
         ],
       );
 
@@ -1269,10 +1285,8 @@ export async function getUser(
         finished_at: toIso(job.finished_at),
       }));
 
-      const timeline: TimelineEvent[] = (row.timeline ?? []).map((event) => ({
-        ...event,
-        at: toIso(event.at),
-      }));
+      const toEvents = (events: TimelineEvent[] | null): TimelineEvent[] =>
+        (events ?? []).map((event) => ({ ...event, at: toIso(event.at) }));
 
       let devices: Paged<DeviceRow> | null = null;
       let recentDevices: DeviceRow[] | null = null;
@@ -1380,7 +1394,11 @@ export async function getUser(
         sessions: { rows: sessions, total: row.sessions_total ?? 0 },
         jobs: { rows: jobs, total: row.jobs_total ?? 0 },
         prefs: row.prefs ?? null,
-        timeline: { rows: timeline, total: row.timeline_total ?? 0 },
+        timeline: { rows: toEvents(row.timeline), total: row.timeline_total ?? 0 },
+        systemTimeline: {
+          rows: toEvents(row.system_timeline),
+          total: row.system_timeline_total ?? 0,
+        },
       };
     }),
   );

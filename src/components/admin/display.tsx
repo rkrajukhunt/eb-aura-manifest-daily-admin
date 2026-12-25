@@ -42,7 +42,7 @@ export function PlanBadge({ plan }: { plan: PlanStatus }) {
   return <Badge variant={PLAN_VARIANT[plan]}>{PLAN_LABELS[plan]}</Badge>;
 }
 
-/** What someone did; system events (pushes, store billing) are dimmed. */
+/** What someone did; system events (pushes, subscription syncs, store billing) are dimmed. */
 export function ActionLabel({ action, detail }: { action: string; detail: string | null }) {
   const info = actionInfo(action);
   return (

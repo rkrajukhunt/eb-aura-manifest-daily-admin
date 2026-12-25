@@ -126,6 +126,51 @@ function clockTime(iso: string, timeZone: string): string {
   }).format(new Date(iso));
 }
 
+/** One list of events under day headings. */
+function Timeline({
+  events,
+  timeZone,
+  emptyTitle,
+}: {
+  events: User['timeline'];
+  timeZone: string;
+  emptyTitle: string;
+}) {
+  if (events.total === 0) {
+    return (
+      <div className="px-6 pb-6">
+        <EmptyState title={emptyTitle} />
+      </div>
+    );
+  }
+  return (
+    <ol className="grid gap-4 border-t px-6 py-4">
+      {byDay(events.rows, timeZone).map((group) => (
+        <li key={group.day} className="grid gap-1.5">
+          <h3 className="text-xs font-medium text-muted-foreground">{group.day}</h3>
+          <ul className="grid gap-1 border-l pl-3">
+            {group.events.map((event, i) => (
+              <li
+                key={`${event.at}-${event.action}-${i}`}
+                className="flex items-baseline gap-3 text-sm"
+              >
+                <time
+                  className="w-10 shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
+                  dateTime={event.at}
+                  title={formatDateTime(event.at, timeZone)}
+                >
+                  {clockTime(event.at, timeZone)}
+                </time>
+                <ActionLabel action={event.action} detail={event.detail} />
+              </li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function UserView({ id }: { id: string }) {
   const { params: pages } = useListParams(USER_DETAIL_LISTS, parseUserDetailParams);
   const query = useQuery(userQuery(id, pages));
@@ -223,44 +268,35 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
       <SupportCard support={user.support} timeZone={timeZone} now={now} />
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-        <SectionCard
-          id="timeline"
-          title="Activity timeline"
-          description="Newest first · system events (pushes sent, store renewals) are dimmed"
-          flush
-        >
-          {user.timeline.rows.length === 0 && user.timeline.total === 0 ? (
-            <div className="px-6 pb-6">
-              <EmptyState title="No recorded activity" />
-            </div>
-          ) : (
-            <ol className="grid gap-4 border-t px-6 py-4">
-              {byDay(user.timeline.rows, timeZone).map((group) => (
-                <li key={group.day} className="grid gap-1.5">
-                  <h3 className="text-xs font-medium text-muted-foreground">{group.day}</h3>
-                  <ul className="grid gap-1 border-l pl-3">
-                    {group.events.map((event, i) => (
-                      <li
-                        key={`${event.at}-${event.action}-${i}`}
-                        className="flex items-baseline gap-3 text-sm"
-                      >
-                        <time
-                          className="w-10 shrink-0 font-mono text-xs text-muted-foreground tabular-nums"
-                          dateTime={event.at}
-                          title={formatDateTime(event.at, timeZone)}
-                        >
-                          {clockTime(event.at, timeZone)}
-                        </time>
-                        <ActionLabel action={event.action} detail={event.detail} />
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              ))}
-            </ol>
-          )}
-          {user.timeline.total > 0 && pager('timeline', user.timeline.total)}
-        </SectionCard>
+        <div className="grid min-w-0 gap-4">
+          <SectionCard
+            id="timeline"
+            title="User activity"
+            description="What they did in the app · newest first · decides “Last active”"
+            flush
+          >
+            <Timeline
+              events={user.timeline}
+              timeZone={timeZone}
+              emptyTitle="No recorded activity"
+            />
+            {user.timeline.total > 0 && pager('timeline', user.timeline.total)}
+          </SectionCard>
+
+          <SectionCard
+            id="system-timeline"
+            title="System activity"
+            description="Done by Aura or the store: notifications, subscription syncs, renewals · never counts as active"
+            flush
+          >
+            <Timeline
+              events={user.systemTimeline}
+              timeZone={timeZone}
+              emptyTitle="No system events"
+            />
+            {user.systemTimeline.total > 0 && pager('system', user.systemTimeline.total)}
+          </SectionCard>
+        </div>
 
         <div className="grid min-w-0 gap-4">
           <SectionCard title="Usage">
