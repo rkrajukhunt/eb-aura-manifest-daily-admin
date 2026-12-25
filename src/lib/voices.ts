@@ -2,8 +2,67 @@
  * Voices page (2026-12-01): the voice catalog users pick from in the app.
  * Pure parsing and labels, so it can be tested without the backend. The
  * backend's /v1/admin/voices does the saving, and it re-checks every rule
- * (and speaks a new voice on ElevenLabs before accepting it).
+ * (and speaks a new voice at its vendor before accepting it).
  */
+
+/** The voice vendors, in the order new moments try them (backend, 2026-12-25). */
+export const VENDORS = ['inworld', 'elevenlabs'] as const;
+export type Vendor = (typeof VENDORS)[number];
+export const VENDOR_NAMES: Record<Vendor, string> = {
+  inworld: 'Inworld',
+  elevenlabs: 'ElevenLabs',
+};
+
+/** One vendor as GET /v1/admin/voices returns it. */
+export interface VendorStatus {
+  id: Vendor;
+  name: string;
+  /** The server has a key for it. */
+  configured: boolean;
+  /** The admin's switch. */
+  enabled: boolean;
+  /** New moments really use it now. */
+  live: boolean;
+  defaultKey: string | null;
+}
+
+/** One voice in Inworld's own library. */
+export interface InworldLibraryVoice {
+  voiceId: string;
+  name: string;
+  description: string;
+  gender: string | null;
+  /** e.g. `en-US`, `hi-IN`. */
+  language: string;
+  tags: string[];
+}
+
+/** "Inworld → ElevenLabs → OpenAI": who speaks, then who backs up. */
+export function voiceOrder(vendors: VendorStatus[]): string {
+  const live = VENDORS.filter((id) => vendors.some((v) => v.id === id && v.live));
+  return live.length
+    ? [...live.map((id) => VENDOR_NAMES[id]), 'OpenAI'].join(' → ')
+    : 'OpenAI only';
+}
+
+/** An older backend doesn't say whose voice it is: every voice was ElevenLabs'. */
+export function vendorOf(voice: { provider?: Vendor }): Vendor {
+  return voice.provider ?? 'elevenlabs';
+}
+
+/** Inworld voices matching the search words, a gender and a language ('' = any). */
+export function filterLibrary(
+  voices: InworldLibraryVoice[],
+  filter: { search: string; gender: string; language: string },
+): InworldLibraryVoice[] {
+  const words = filter.search.toLowerCase().split(/\s+/).filter(Boolean);
+  return voices.filter((v) => {
+    if (filter.gender && v.gender?.toLowerCase() !== filter.gender) return false;
+    if (filter.language && v.language !== filter.language) return false;
+    const text = [v.name, v.description, ...v.tags].join(' ').toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
 
 export const GENDERS = ['female', 'male', 'neutral'] as const;
 export type VoiceGender = (typeof GENDERS)[number];
@@ -44,6 +103,31 @@ export const NEUTRAL_SETTINGS: Required<VoiceSettings> = {
   style: 0,
   speed: DEFAULT_SPEED,
   useSpeakerBoost: true,
+  pace: DEFAULT_PACE,
+};
+
+export const DELIVERY_MODES = ['STABLE', 'BALANCED', 'CREATIVE'] as const;
+export type DeliveryMode = (typeof DELIVERY_MODES)[number];
+export const DELIVERY_LABELS: Record<DeliveryMode, string> = {
+  STABLE: 'Stable',
+  BALANCED: 'Balanced (default)',
+  CREATIVE: 'Creative',
+};
+export const DELIVERY_HELP: Record<DeliveryMode, string> = {
+  STABLE: 'The same calm tone every time.',
+  BALANCED: 'Some emotion, still steady.',
+  CREATIVE: 'The most emotion, and the least predictable.',
+};
+
+/** An Inworld voice's settings. */
+export interface InworldSettings {
+  deliveryMode: DeliveryMode;
+  speed: number;
+  pace?: number;
+}
+export const NEUTRAL_INWORLD: Required<InworldSettings> = {
+  deliveryMode: 'BALANCED',
+  speed: DEFAULT_SPEED,
   pace: DEFAULT_PACE,
 };
 
@@ -122,20 +206,50 @@ export const SPEAKER_BOOST_HELP = {
   off: 'Off: a little less like the original, and slightly quicker to make.',
 };
 
-/** Whether a voice is on ElevenLabs' defaults (nothing of its own). */
-export function isNeutral(settings: VoiceSettings): boolean {
-  return (
-    settings.stability === NEUTRAL_SETTINGS.stability &&
-    settings.similarityBoost === NEUTRAL_SETTINGS.similarityBoost &&
-    settings.style === NEUTRAL_SETTINGS.style &&
-    settings.speed === NEUTRAL_SETTINGS.speed &&
-    settings.useSpeakerBoost === NEUTRAL_SETTINGS.useSpeakerBoost &&
-    (settings.pace ?? DEFAULT_PACE) === NEUTRAL_SETTINGS.pace
-  );
+/** The numbers each vendor's voices can set. */
+export const VENDOR_SETTINGS: Record<Vendor, readonly NumericSetting[]> = {
+  inworld: ['speed', 'pace'],
+  elevenlabs: ['stability', 'similarityBoost', 'style', 'speed', 'pace'],
+};
+
+/** A setting's help with this vendor's own range and name. */
+export function settingHelp(field: NumericSetting, vendor: Vendor): SettingHelp {
+  const help = SETTING_HELP[field];
+  if (vendor === 'elevenlabs') return help;
+  if (field === 'speed') {
+    return {
+      ...help,
+      min: 0.5,
+      max: 1.5,
+      what: 'How fast Inworld speaks. Costs the same at any speed.',
+      higher: 'Faster speech (up to 1.5).',
+      lower: 'Slower speech (down to 0.5).',
+    };
+  }
+  const renamed = (text: string) => text.replaceAll('ElevenLabs', VENDOR_NAMES[vendor]);
+  return {
+    ...help,
+    what: renamed(help.what),
+    higher: renamed(help.higher),
+    lower: renamed(help.lower),
+  };
+}
+
+/** Whether a voice is on its vendor's defaults (nothing of its own). */
+export function isNeutral(
+  settings: VoiceSettings | InworldSettings,
+  vendor: Vendor = 'elevenlabs',
+): boolean {
+  const neutral: Record<string, unknown> =
+    vendor === 'inworld' ? { ...NEUTRAL_INWORLD } : { ...NEUTRAL_SETTINGS };
+  const all: Record<string, unknown> = { ...neutral, ...settings };
+  return Object.keys(neutral).every((field) => all[field] === neutral[field]);
 }
 
 /** One voice as GET /v1/admin/voices returns it. */
 export interface AdminVoice {
+  /** Whose voice it is. Older backends don't send it (see vendorOf). */
+  provider?: Vendor;
   key: string;
   name: string;
   tagline: string;
@@ -146,7 +260,7 @@ export interface AdminVoice {
   isDefault: boolean;
   sortOrder: number;
   providerVoiceId: string;
-  voiceSettings: VoiceSettings;
+  voiceSettings: VoiceSettings | InworldSettings;
   /** Backend path of the preview mp3 (public), or null when there is none. */
   previewPath: string | null;
   /**
@@ -155,8 +269,8 @@ export interface AdminVoice {
    * don't send it.
    */
   librarySampleUrl?: string | null;
-  /** The voice's page on ElevenLabs. Older backends don't send it. */
-  elevenLabsUrl?: string;
+  /** The voice's page on ElevenLabs; null for an Inworld voice. Older backends don't send it. */
+  elevenLabsUrl?: string | null;
   updatedBy: string | null;
   updatedAt: string | null;
 }
@@ -175,6 +289,8 @@ export interface VoiceInput {
   speed: number;
   useSpeakerBoost: boolean;
   pace: number;
+  /** Inworld only. */
+  deliveryMode: DeliveryMode;
 }
 
 export interface NewVoiceInput extends VoiceInput {
@@ -207,11 +323,20 @@ export type VoiceFormValues = Record<string, string | boolean | number | undefin
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const bool = (v: unknown) => v === true || v === 'on' || v === 'true';
 
-export function parseVoiceForm(values: VoiceFormValues, mode: 'create'): ParsedVoice<NewVoiceInput>;
-export function parseVoiceForm(values: VoiceFormValues, mode: 'edit'): ParsedVoice<VoiceInput>;
+export function parseVoiceForm(
+  values: VoiceFormValues,
+  mode: 'create',
+  vendor?: Vendor,
+): ParsedVoice<NewVoiceInput>;
+export function parseVoiceForm(
+  values: VoiceFormValues,
+  mode: 'edit',
+  vendor?: Vendor,
+): ParsedVoice<VoiceInput>;
 export function parseVoiceForm(
   values: VoiceFormValues,
   mode: 'create' | 'edit',
+  vendor: Vendor = 'elevenlabs',
 ): ParsedVoice<NewVoiceInput | VoiceInput> {
   const errors: Partial<Record<VoiceField, string>> = {};
 
@@ -238,7 +363,11 @@ export function parseVoiceForm(
   if (!(GENDERS as readonly string[]).includes(gender)) errors.gender = 'Pick one.';
 
   const providerVoiceId = str(values.providerVoiceId);
-  if (!PROVIDER_ID_PATTERN.test(providerVoiceId)) {
+  if (vendor === 'inworld') {
+    if (!providerVoiceId || providerVoiceId.length > 100) {
+      errors.providerVoiceId = 'The Voice ID from Inworld, up to 100 characters.';
+    }
+  } else if (!PROVIDER_ID_PATTERN.test(providerVoiceId)) {
     errors.providerVoiceId = 'Paste the Voice ID from ElevenLabs (letters and digits only).';
   }
 
@@ -247,14 +376,21 @@ export function parseVoiceForm(
     errors.sortOrder = 'A whole number from 0 to 10000 (lower shows first).';
   }
 
-  const numbers = {} as Record<NumericSetting, number>;
-  for (const field of Object.keys(SETTING_HELP) as NumericSetting[]) {
-    const help = SETTING_HELP[field];
+  // A setting the vendor doesn't have keeps its default and is never sent.
+  const numbers: Record<NumericSetting, number> = {
+    stability: NEUTRAL_SETTINGS.stability,
+    similarityBoost: NEUTRAL_SETTINGS.similarityBoost,
+    style: NEUTRAL_SETTINGS.style,
+    speed: NEUTRAL_SETTINGS.speed,
+    pace: NEUTRAL_SETTINGS.pace,
+  };
+  for (const field of VENDOR_SETTINGS[vendor]) {
+    const help = settingHelp(field, vendor);
     const raw = values[field];
     const value = raw === undefined || raw === '' ? NEUTRAL_SETTINGS[field] : Number(raw);
     if (!Number.isFinite(value) || value < help.min || value > help.max) {
       errors[field] =
-        `Between ${help.min} and ${help.max} (${NEUTRAL_SETTINGS[field]} is ElevenLabs’ default).`;
+        `Between ${help.min} and ${help.max} (${NEUTRAL_SETTINGS[field]} is ${vendor === 'inworld' ? 'the' : 'ElevenLabs’'} default).`;
     }
     numbers[field] = value;
   }
@@ -262,6 +398,10 @@ export function parseVoiceForm(
     values.useSpeakerBoost === undefined
       ? NEUTRAL_SETTINGS.useSpeakerBoost
       : bool(values.useSpeakerBoost);
+  const deliveryMode = (str(values.deliveryMode) || NEUTRAL_INWORLD.deliveryMode) as DeliveryMode;
+  if (vendor === 'inworld' && !DELIVERY_MODES.includes(deliveryMode)) {
+    errors.deliveryMode = 'Pick one.';
+  }
 
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   const value: VoiceInput = {
@@ -274,12 +414,19 @@ export function parseVoiceForm(
     sortOrder,
     ...numbers,
     useSpeakerBoost,
+    deliveryMode,
   };
   return { ok: true, value: mode === 'create' ? { ...value, key } : value };
 }
 
-/** The settings a voice sends to the backend, from parsed form input. */
-export function settingsOf(input: VoiceInput): Required<VoiceSettings> {
+/** The settings a voice sends to the backend, from parsed form input: only its vendor's. */
+export function settingsOf(
+  input: VoiceInput,
+  vendor: Vendor = 'elevenlabs',
+): VoiceSettings | InworldSettings {
+  if (vendor === 'inworld') {
+    return { deliveryMode: input.deliveryMode, speed: input.speed, pace: input.pace };
+  }
   return {
     stability: input.stability,
     similarityBoost: input.similarityBoost,
@@ -305,13 +452,14 @@ export function voicePatch(before: AdminVoice, after: VoiceInput): Record<string
   for (const field of fields) {
     if (before[field] !== after[field]) patch[field] = after[field];
   }
-  const settings: Partial<VoiceSettings> = {};
-  const was = { ...NEUTRAL_SETTINGS, ...before.voiceSettings };
-  for (const field of Object.keys(SETTING_HELP) as NumericSetting[]) {
-    if (was[field] !== after[field]) settings[field] = after[field];
-  }
-  if (was.useSpeakerBoost !== after.useSpeakerBoost)
-    settings.useSpeakerBoost = after.useSpeakerBoost;
-  if (Object.keys(settings).length > 0) patch.voiceSettings = settings;
+  const vendor = vendorOf(before);
+  const was: Record<string, unknown> = {
+    ...(vendor === 'inworld' ? NEUTRAL_INWORLD : NEUTRAL_SETTINGS),
+    ...before.voiceSettings,
+  };
+  const changed = Object.entries(settingsOf(after, vendor)).filter(
+    ([field, value]) => was[field] !== value,
+  );
+  if (changed.length > 0) patch.voiceSettings = Object.fromEntries(changed);
   return patch;
 }

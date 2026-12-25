@@ -569,9 +569,9 @@ function Voice({ tts, now }: { tts: TtsUsage; now: number }) {
     <>
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
-          label="Fell back to OpenAI"
+          label="Fell back to another voice"
           value={formatPercent(tts.totals.fallbacks, tts.totals.calls)}
-          hint={`${formatNumber(tts.totals.fallbacks)} of ${formatNumber(tts.totals.calls)} calls: ElevenLabs failed, OpenAI made the audio`}
+          hint={`${formatNumber(tts.totals.fallbacks)} of ${formatNumber(tts.totals.calls)} calls: the first voice provider failed and another made the audio`}
         />
         <StatCard
           label="Voice calls"

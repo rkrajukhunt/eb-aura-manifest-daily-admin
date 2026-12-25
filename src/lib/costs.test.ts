@@ -50,6 +50,7 @@ describe('formatChars and formatAudioLength', () => {
 
   it('names providers', () => {
     assert.equal(providerLabel('elevenlabs'), 'ElevenLabs');
+    assert.equal(providerLabel('inworld'), 'Inworld');
     assert.equal(providerLabel('someone'), 'someone');
   });
 });

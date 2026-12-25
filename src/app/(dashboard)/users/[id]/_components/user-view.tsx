@@ -1036,7 +1036,7 @@ function VoiceUsageCard({
   return (
     <SectionCard
       title="Voice usage"
-      description="Text-to-speech made for her · ElevenLabs credits at the plan price · latest 20"
+      description="Text-to-speech made for her · latest 20"
       action={
         <Link href="/costs" className={cardLinkClass}>
           All voice usage →

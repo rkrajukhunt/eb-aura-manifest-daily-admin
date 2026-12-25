@@ -45,7 +45,6 @@ describe('client form values through the server parsers', () => {
         ambientMusicEnabled: true,
         generationPaused: true,
         generationPausedMessage: 'Back soon',
-        ttsProvider: 'default',
         updatedBy: 'admin@example.com',
         revision: '2026-11-30 10:00:00+00',
       }),
@@ -56,6 +55,5 @@ describe('client form values through the server parsers', () => {
     assert.equal(parsed.value.ambientMusicEnabled, true);
     assert.equal(parsed.value.generationPaused, true);
     assert.equal(parsed.value.generationPausedMessage, 'Back soon');
-    assert.equal(parsed.value.ttsProvider, null);
   });
 });

@@ -46,16 +46,26 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import {
+  DELIVERY_HELP,
+  DELIVERY_LABELS,
+  DELIVERY_MODES,
   GENDER_LABELS,
   GENDERS,
   isNeutral,
+  NEUTRAL_INWORLD,
   NEUTRAL_SETTINGS,
-  SETTING_HELP,
+  settingHelp,
   SPEAKER_BOOST_HELP,
-  type NumericSetting,
+  VENDOR_NAMES,
+  VENDOR_SETTINGS,
+  vendorOf,
   type AdminVoice,
+  type DeliveryMode,
+  type InworldSettings,
+  type Vendor,
   type VoiceField,
   type VoiceFormValues,
+  type VoiceSettings,
 } from '@/lib/voices';
 
 import {
@@ -67,6 +77,7 @@ import {
   toggleVoiceAction,
   updateVoiceAction,
 } from './actions';
+import { InworldLibraryDialog } from './inworld-library-dialog';
 
 /**
  * What the play button plays: our preview when there is one, otherwise
@@ -78,15 +89,18 @@ function previewSrc(voice: AdminVoice, previewBase: string | null): string | nul
   return voice.librarySampleUrl ?? null;
 }
 
-/** The voices table: play, on/off, default, re-voice, edit, delete; and "Add voice" (by ID or link). */
+/** One vendor's voices table: play, on/off, default, re-voice, edit, delete; and "Add voice". */
 export function VoicesView({
+  vendor,
   voices,
   previewBase,
 }: {
+  vendor: Vendor;
   voices: AdminVoice[];
   previewBase: string | null;
 }) {
   const router = useRouter();
+  const vendorName = VENDOR_NAMES[vendor];
   const [editing, setEditing] = useState<AdminVoice | null>(null);
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<AdminVoice | null>(null);
@@ -147,7 +161,7 @@ export function VoicesView({
       <SectionCard
         flush
         title={`${voices.length} voices · ${activeCount} on`}
-        description="The default voice (★) is what everyone who hasn’t picked a voice hears; use the star to change it. Turning a voice off or deleting it never breaks anyone: people who picked it hear the default voice. Turning a voice on for the first time speaks its preview on ElevenLabs (a few seconds)."
+        description={`The default voice (★) is what everyone who hasn’t picked a voice hears when ${vendorName} speaks; use the star to change it. Turning a voice off or deleting it never breaks anyone: people who picked it hear the default voice. Turning a voice on for the first time speaks its preview on ${vendorName} (a few seconds).`}
         action={
           <Button size="sm" onClick={() => setAdding(true)}>
             <Plus aria-hidden /> Add voice
@@ -160,7 +174,7 @@ export function VoicesView({
               <TableHead className="w-12" />
               <TableHead>Voice</TableHead>
               <TableHead>Gender · accent</TableHead>
-              <TableHead>ElevenLabs ID</TableHead>
+              <TableHead>{vendorName} ID</TableHead>
               <TableHead className="text-center">On</TableHead>
               <TableHead className="text-right">Order</TableHead>
               <TableHead className="w-40" />
@@ -186,7 +200,7 @@ export function VoicesView({
                       title={
                         voice.previewPath
                           ? undefined
-                          : 'ElevenLabs’ own sample. Our preview is made when you turn the voice on.'
+                          : `${vendorName}’s own sample. Our preview is made when you turn the voice on.`
                       }
                       onClick={() => play(voice)}
                     >
@@ -197,10 +211,10 @@ export function VoicesView({
                     <div className="flex items-center gap-2 font-medium">
                       {voice.name}
                       {voice.isDefault ? <Badge variant="secondary">Default</Badge> : null}
-                      {isNeutral(voice.voiceSettings) ? null : (
+                      {isNeutral(voice.voiceSettings, vendor) ? null : (
                         <Badge
                           variant="outline"
-                          title="This voice has its own sound settings. Edit it to see them, or reset it to ElevenLabs’ defaults."
+                          title="This voice has its own sound settings. Edit it to see them, or reset them."
                         >
                           Own settings
                         </Badge>
@@ -290,7 +304,7 @@ export function VoicesView({
                         size="icon-sm"
                         variant="ghost"
                         aria-label={`Re-voice ${voice.name}’s preview`}
-                        title="Speak the preview again on ElevenLabs (also re-checks the voice works on our plan)"
+                        title={`Speak the preview again on ${vendorName} (also re-checks the voice works on our plan)`}
                         disabled={Boolean(working)}
                         onClick={() =>
                           run(voice.key, 'preview', () => regeneratePreviewAction(voice.key))
@@ -349,7 +363,15 @@ export function VoicesView({
         />
       ) : null}
 
-      {adding ? (
+      {adding && vendor === 'inworld' ? (
+        <InworldLibraryDialog
+          added={voices.map((v) => v.providerVoiceId)}
+          onClose={(changed) => {
+            setAdding(false);
+            if (changed) startTransition(() => router.refresh());
+          }}
+        />
+      ) : adding ? (
         <AddVoiceDialog
           onClose={(saved) => {
             setAdding(false);
@@ -365,8 +387,8 @@ export function VoicesView({
               <DialogTitle>Delete {deleting.name}?</DialogTitle>
               <DialogDescription>
                 This can’t be undone. Anyone who picked {deleting.name} hears the default voice in
-                new moments; moments already made keep their audio. The voice stays on ElevenLabs,
-                so you can add it again from its ID.
+                new moments; moments already made keep their audio. The voice stays on {vendorName},
+                so you can add it again.
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
@@ -466,8 +488,15 @@ function AddVoiceDialog({ onClose }: { onClose: (saved: boolean) => void }) {
   );
 }
 
-/** Edit one voice. A new Voice ID or sound setting speaks it on ElevenLabs first (a few seconds). */
+/** A vendor's own defaults: what a voice with no settings of its own uses. */
+function neutralOf(vendor: Vendor): Required<VoiceSettings> | Required<InworldSettings> {
+  return vendor === 'inworld' ? NEUTRAL_INWORLD : NEUTRAL_SETTINGS;
+}
+
+/** Edit one voice. A new Voice ID or sound setting speaks it at its vendor first (a few seconds). */
 function VoiceDialog({ voice, onClose }: { voice: AdminVoice; onClose: (saved: boolean) => void }) {
+  const vendor = vendorOf(voice);
+  const vendorName = VENDOR_NAMES[vendor];
   const [values, setValues] = useState<VoiceFormValues>({
     name: voice.name,
     tagline: voice.tagline,
@@ -476,7 +505,7 @@ function VoiceDialog({ voice, onClose }: { voice: AdminVoice; onClose: (saved: b
     providerVoiceId: voice.providerVoiceId,
     active: voice.active,
     sortOrder: voice.sortOrder,
-    ...NEUTRAL_SETTINGS,
+    ...neutralOf(vendor),
     ...voice.voiceSettings,
   });
   const [errors, setErrors] = useState<Partial<Record<VoiceField, string>>>({});
@@ -501,12 +530,20 @@ function VoiceDialog({ voice, onClose }: { voice: AdminVoice; onClose: (saved: b
     }
   };
 
-  const current = { ...NEUTRAL_SETTINGS, ...voice.voiceSettings };
+  // The form holds numbers as typed text, so compare the settings as numbers again.
+  const settings = Object.fromEntries(
+    Object.keys(neutralOf(vendor)).map((field) => {
+      const value = values[field];
+      return [
+        field,
+        field === 'deliveryMode' || typeof value === 'boolean' ? value : Number(value),
+      ];
+    }),
+  ) as unknown as VoiceSettings | InworldSettings;
   const soundChanges =
     values.providerVoiceId !== voice.providerVoiceId ||
-    Boolean(values.useSpeakerBoost) !== current.useSpeakerBoost ||
-    (Object.keys(SETTING_HELP) as NumericSetting[]).some(
-      (field) => Number(values[field]) !== current[field],
+    Object.entries({ ...neutralOf(vendor), ...voice.voiceSettings }).some(
+      ([field, value]) => (settings as unknown as Record<string, unknown>)[field] !== value,
     );
 
   const [resetting, setResetting] = useState(false);
@@ -532,7 +569,7 @@ function VoiceDialog({ voice, onClose }: { voice: AdminVoice; onClose: (saved: b
           <DialogTitle>{`Edit ${voice.name}`}</DialogTitle>
           <DialogDescription>
             Name, tagline and the On switch save at once. A new Voice ID or any sound setting
-            re-speaks the preview on ElevenLabs first.
+            re-speaks the preview on {vendorName} first.
           </DialogDescription>
         </DialogHeader>
 
@@ -581,14 +618,14 @@ function VoiceDialog({ voice, onClose }: { voice: AdminVoice; onClose: (saved: b
           </FormField>
           <FormField
             id="v-provider"
-            label="ElevenLabs Voice ID"
+            label={`${vendorName} Voice ID`}
             error={errors.providerVoiceId}
             className="sm:col-span-2"
           >
             <Input
               className="font-mono"
               value={String(values.providerVoiceId ?? '')}
-              placeholder="e.g. XdbTvfQSkW1sgZYKdZdF"
+              placeholder={vendor === 'inworld' ? 'e.g. Ashley' : 'e.g. XdbTvfQSkW1sgZYKdZdF'}
               onChange={(e) => set('providerVoiceId', e.target.value)}
             />
           </FormField>
@@ -611,21 +648,15 @@ function VoiceDialog({ voice, onClose }: { voice: AdminVoice; onClose: (saved: b
         </div>
 
         <SoundSettings
+          vendor={vendor}
           values={values}
           errors={errors}
           onChange={(field, value) => set(field, value)}
-          neutral={isNeutral({
-            stability: Number(values.stability),
-            similarityBoost: Number(values.similarityBoost),
-            style: Number(values.style),
-            speed: Number(values.speed),
-            useSpeakerBoost: Boolean(values.useSpeakerBoost),
-            pace: Number(values.pace),
-          })}
+          neutral={isNeutral(settings, vendor)}
           resetting={resetting}
           disabled={saving}
           onReset={resetToNeutral}
-          storedNeutral={isNeutral(voice.voiceSettings)}
+          storedNeutral={isNeutral(voice.voiceSettings, vendor)}
         />
 
         <DialogFooter>
@@ -634,7 +665,7 @@ function VoiceDialog({ voice, onClose }: { voice: AdminVoice; onClose: (saved: b
           </Button>
           <Button disabled={saving} onClick={save}>
             {saving ? <Loader2 className="animate-spin" aria-hidden /> : null}
-            {saving && soundChanges ? 'Checking with ElevenLabs…' : 'Save'}
+            {saving && soundChanges ? `Checking with ${vendorName}…` : 'Save'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -643,12 +674,13 @@ function VoiceDialog({ voice, onClose }: { voice: AdminVoice; onClose: (saved: b
 }
 
 /**
- * The voice's sound: every ElevenLabs setting plus Aura's pace, each with what
- * it changes and what raising or lowering it does (owner, 2026-12-16). The
- * reset puts the voice back on ElevenLabs' own defaults: neutral, as
- * ElevenLabs gives it.
+ * The voice's sound: every setting its vendor has plus Aura's pace, each with
+ * what it changes and what raising or lowering it does (owner, 2026-12-16).
+ * The reset puts the voice back on the vendor's own defaults: neutral, as the
+ * vendor gives it.
  */
 function SoundSettings({
+  vendor,
   values,
   errors,
   onChange,
@@ -658,6 +690,7 @@ function SoundSettings({
   disabled,
   onReset,
 }: {
+  vendor: Vendor;
   values: VoiceFormValues;
   errors: Partial<Record<VoiceField, string>>;
   onChange: (field: VoiceField, value: string | boolean) => void;
@@ -667,6 +700,7 @@ function SoundSettings({
   disabled: boolean;
   onReset: () => void;
 }) {
+  const vendorName = VENDOR_NAMES[vendor];
   return (
     <section className="grid gap-3 rounded-md border p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -674,8 +708,8 @@ function SoundSettings({
           <h3 className="text-sm font-medium">Sound</h3>
           <p className="text-xs text-muted-foreground">
             {neutral
-              ? 'Neutral: ElevenLabs’ own settings, the voice exactly as ElevenLabs gives it.'
-              : 'Changed from ElevenLabs’ own settings. Leave these alone for the neutral voice.'}
+              ? `Neutral: ${vendorName}’s own settings, the voice exactly as ${vendorName} gives it.`
+              : `Changed from ${vendorName}’s own settings. Leave these alone for the neutral voice.`}
           </p>
         </div>
         <Button
@@ -684,16 +718,44 @@ function SoundSettings({
           variant="outline"
           disabled={disabled || resetting || (neutral && storedNeutral)}
           onClick={onReset}
-          title="Back to ElevenLabs’ defaults: stability 0.5, similarity 0.75, style 0, speed 1, speaker boost on, pace 1."
+          title={
+            vendor === 'inworld'
+              ? 'Back to Inworld’s defaults: balanced delivery, speed 1, pace 1.'
+              : 'Back to ElevenLabs’ defaults: stability 0.5, similarity 0.75, style 0, speed 1, speaker boost on, pace 1.'
+          }
         >
           {resetting ? <Loader2 className="animate-spin" aria-hidden /> : <RotateCcw aria-hidden />}
-          Reset to ElevenLabs default
+          Reset to {vendorName} default
         </Button>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        {(Object.keys(SETTING_HELP) as NumericSetting[]).map((field) => {
-          const help = SETTING_HELP[field];
+        {vendor === 'inworld' ? (
+          <FormField
+            id="v-delivery"
+            label="Delivery"
+            hint={DELIVERY_HELP[values.deliveryMode as DeliveryMode]}
+            error={errors.deliveryMode}
+          >
+            <Select
+              value={String(values.deliveryMode)}
+              onValueChange={(mode) => onChange('deliveryMode', mode)}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DELIVERY_MODES.map((mode) => (
+                  <SelectItem key={mode} value={mode}>
+                    {DELIVERY_LABELS[mode]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </FormField>
+        ) : null}
+        {VENDOR_SETTINGS[vendor].map((field) => {
+          const help = settingHelp(field, vendor);
           return (
             <FormField
               key={field}
@@ -730,20 +792,22 @@ function SoundSettings({
             </FormField>
           );
         })}
-        <div className="grid content-start gap-2 rounded-md border p-3 text-sm">
-          <label className="flex items-center justify-between gap-3 font-medium">
-            {SPEAKER_BOOST_HELP.label}{' '}
-            <Switch
-              checked={Boolean(values.useSpeakerBoost)}
-              onCheckedChange={(on) => onChange('useSpeakerBoost', on)}
-            />
-          </label>
-          <span className="grid gap-0.5 text-xs text-muted-foreground">
-            <span>{SPEAKER_BOOST_HELP.what}</span>
-            <span>{SPEAKER_BOOST_HELP.on}</span>
-            <span>{SPEAKER_BOOST_HELP.off}</span>
-          </span>
-        </div>
+        {vendor === 'elevenlabs' ? (
+          <div className="grid content-start gap-2 rounded-md border p-3 text-sm">
+            <label className="flex items-center justify-between gap-3 font-medium">
+              {SPEAKER_BOOST_HELP.label}{' '}
+              <Switch
+                checked={Boolean(values.useSpeakerBoost)}
+                onCheckedChange={(on) => onChange('useSpeakerBoost', on)}
+              />
+            </label>
+            <span className="grid gap-0.5 text-xs text-muted-foreground">
+              <span>{SPEAKER_BOOST_HELP.what}</span>
+              <span>{SPEAKER_BOOST_HELP.on}</span>
+              <span>{SPEAKER_BOOST_HELP.off}</span>
+            </span>
+          </div>
+        ) : null}
       </div>
     </section>
   );

@@ -2,14 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  filterLibrary,
   isNeutral,
   NEUTRAL_SETTINGS,
   parseVoiceForm,
   SETTING_HELP,
   settingsOf,
   suggestKey,
+  voiceOrder,
   voicePatch,
   type AdminVoice,
+  type Vendor,
+  type VendorStatus,
 } from './voices.ts';
 
 const good = {
@@ -28,6 +32,7 @@ const good = {
   speed: 0.9,
   useSpeakerBoost: true,
   pace: 1,
+  deliveryMode: 'BALANCED' as const,
 };
 
 test('parses a valid new voice', () => {
@@ -167,4 +172,82 @@ test('every setting explains what it changes and what up and down do', () => {
     assert.ok(help.what.length > 10 && help.higher.length > 5 && help.lower.length > 5);
     assert.ok(help.min < help.max);
   }
+});
+
+test('one line says who speaks and who backs up', () => {
+  const v = (id: Vendor, live: boolean) => ({ id, live }) as VendorStatus;
+  assert.equal(
+    voiceOrder([v('elevenlabs', true), v('inworld', true)]),
+    'Inworld → ElevenLabs → OpenAI',
+  );
+  assert.equal(voiceOrder([v('inworld', false), v('elevenlabs', true)]), 'ElevenLabs → OpenAI');
+  assert.equal(voiceOrder([v('inworld', false), v('elevenlabs', false)]), 'OpenAI only');
+});
+
+const ashley = {
+  name: 'Ashley',
+  gender: 'female',
+  providerVoiceId: 'Ashley',
+  deliveryMode: 'STABLE',
+  speed: '1.4',
+  pace: '1',
+};
+
+test('an Inworld voice has Inworld settings and accepts its short ids', () => {
+  const parsed = parseVoiceForm(ashley, 'edit', 'inworld');
+  assert.ok(parsed.ok);
+  assert.deepEqual(settingsOf(parsed.value, 'inworld'), {
+    deliveryMode: 'STABLE',
+    speed: 1.4,
+    pace: 1,
+  });
+  const loud = parseVoiceForm({ ...ashley, deliveryMode: 'LOUD' }, 'edit', 'inworld');
+  assert.ok(!loud.ok && loud.errors.deliveryMode);
+});
+
+test('ElevenLabs still refuses a short id and a 1.4 speed', () => {
+  const parsed = parseVoiceForm(ashley, 'edit', 'elevenlabs');
+  assert.ok(!parsed.ok && parsed.errors.providerVoiceId && parsed.errors.speed);
+});
+
+test('an Inworld patch never carries an ElevenLabs setting', () => {
+  const parsed = parseVoiceForm(ashley, 'edit', 'inworld');
+  assert.ok(parsed.ok);
+  const before: AdminVoice = {
+    ...parsed.value,
+    key: 'ashley',
+    provider: 'inworld',
+    premium: false,
+    isDefault: false,
+    voiceSettings: { deliveryMode: 'BALANCED', speed: 1, pace: 1 },
+    previewPath: null,
+    updatedBy: null,
+    updatedAt: null,
+  };
+  assert.deepEqual(voicePatch(before, parsed.value), {
+    voiceSettings: { deliveryMode: 'STABLE', speed: 1.4 },
+  });
+  assert.equal(isNeutral(before.voiceSettings, 'inworld'), true);
+  assert.equal(isNeutral({ deliveryMode: 'CREATIVE', speed: 1 }, 'inworld'), false);
+});
+
+test('the Inworld library filters by words, gender and language', () => {
+  const voice = (name: string, gender: string, language: string, description: string) => ({
+    voiceId: name,
+    name,
+    description,
+    gender,
+    language,
+    tags: ['calm'],
+  });
+  const all = [
+    voice('Ashley', 'female', 'en-US', 'A warm voice'),
+    voice('Dennis', 'male', 'en-US', 'A warm, deep voice'),
+    voice('Riya', 'female', 'hi-IN', 'Bright'),
+  ];
+  const names = (filter: Partial<Parameters<typeof filterLibrary>[1]>) =>
+    filterLibrary(all, { search: '', gender: '', language: '', ...filter }).map((v) => v.name);
+  assert.deepEqual(names({}), ['Ashley', 'Dennis', 'Riya']);
+  assert.deepEqual(names({ search: 'calm WARM' }), ['Ashley', 'Dennis']);
+  assert.deepEqual(names({ gender: 'female', language: 'hi-IN' }), ['Riya']);
 });

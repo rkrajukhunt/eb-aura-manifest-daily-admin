@@ -10,7 +10,7 @@ import type {
   PurgeOptions,
 } from './test-users';
 import type { AdminBed } from './music';
-import type { AdminVoice } from './voices';
+import type { AdminVoice, InworldLibraryVoice, Vendor, VendorStatus } from './voices';
 import type { AdminCollection, AdminTrack, UploadType } from './library';
 
 /**
@@ -149,12 +149,31 @@ export function markInternal(input: {
   return call('POST', 'internal-accounts', input);
 }
 
-/** The voice catalog, every voice, on or off (Voices page). */
-export function listVoices(): Promise<{ voices: AdminVoice[] }> {
+/** Every voice, on or off, and each vendor's state (absent from an older backend). */
+export function listVoices(): Promise<{ voices: AdminVoice[]; vendors?: VendorStatus[] }> {
   return call('GET', 'voices');
 }
 
-/** The backend speaks the voice on ElevenLabs before saving it, so this can take a few seconds. */
+/** Turns Inworld or ElevenLabs on or off for new moments. */
+export function setVendorEnabled(
+  vendor: Vendor,
+  enabled: boolean,
+  actor: string,
+): Promise<VendorStatus> {
+  return call('PATCH', `voices/vendors/${vendor}`, { enabled, actor });
+}
+
+/** Every voice Inworld offers. */
+export function inworldLibrary(): Promise<{ voices: InworldLibraryVoice[] }> {
+  return call('GET', 'voices/inworld/library');
+}
+
+/** Inworld's own sample of one voice, free to play. */
+export function inworldPreview(voiceId: string): Promise<{ audioBase64: string }> {
+  return call('GET', `voices/inworld/library/${encodeURIComponent(voiceId)}/preview`);
+}
+
+/** The backend speaks the voice at its vendor before saving it, so this can take a few seconds. */
 export function createVoice(input: Record<string, unknown>): Promise<AdminVoice> {
   return call('POST', 'voices', input);
 }
@@ -168,11 +187,13 @@ export function regenerateVoicePreview(key: string, actor: string): Promise<Admi
 }
 
 /**
- * Adds a voice from just its ElevenLabs ID or link: the backend looks up the
+ * Adds a voice from just its ID (or ElevenLabs link): the backend looks up the
  * name, gender and accent, speaks the preview (plan check), and saves it off.
  */
-export function importVoice(source: string, actor: string): Promise<AdminVoice> {
-  return call('POST', 'voices/import', { source, actor });
+export function importVoice(source: string, vendor: Vendor, actor: string): Promise<AdminVoice> {
+  // An older backend refuses the field, and ElevenLabs is the default anyway.
+  const provider = vendor === 'elevenlabs' ? {} : { provider: vendor };
+  return call('POST', 'voices/import', { source, ...provider, actor });
 }
 
 /** Deletes a voice for good. The backend refuses the default voice. */
@@ -246,7 +267,7 @@ export function updateCollection(
 }
 
 /**
- * The backend voices the script on ElevenLabs and mixes music under it (the
+ * The backend voices the script and mixes music under it (the
  * `bedKey` track, or the default music when omitted) before answering: allow
  * tens of seconds.
  */

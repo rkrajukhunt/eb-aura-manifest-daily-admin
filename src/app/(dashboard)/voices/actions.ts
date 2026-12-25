@@ -6,17 +6,25 @@ import {
   AdminApiError,
   deleteVoice,
   importVoice,
+  inworldLibrary,
+  inworldPreview,
   listVoices,
   makeDefaultVoice,
   regenerateVoicePreview,
+  setVendorEnabled,
   updateVoice,
 } from '@/lib/admin-api';
 import { adminIdentity, requireAdmin } from '@/lib/auth';
 import {
   KEY_PATTERN,
   parseVoiceForm,
+  VENDOR_NAMES,
+  VENDORS,
+  vendorOf,
   voicePatch,
   type AdminVoice,
+  type InworldLibraryVoice,
+  type Vendor,
   type VoiceField,
   type VoiceFormValues,
 } from '@/lib/voices';
@@ -53,21 +61,72 @@ async function actor(): Promise<string> {
 
 const LIVE_SOON = 'Users see it within about 30 seconds.';
 
-/**
- * Adds a voice from just its ElevenLabs ID or link (owner, 2026-12-18): the
- * backend fills in the details, speaks the preview, and saves it off.
- */
-export async function importVoiceAction(source: string): Promise<VoiceActionResult> {
+/** Turns Inworld or ElevenLabs on or off for new moments. */
+export async function setVendorEnabledAction(
+  vendor: Vendor,
+  enabled: boolean,
+): Promise<VoiceActionResult> {
   await requireAdmin();
-  const text = typeof source === 'string' ? source.trim() : '';
-  if (!text) return fail('Paste an ElevenLabs voice ID or link.');
-  if (text.length > 500) return fail('That is too long for a voice ID or link.');
+  if (!VENDORS.includes(vendor) || typeof enabled !== 'boolean') return fail('Reload the page.');
   try {
-    const voice = await importVoice(text, await actor());
+    const status = await setVendorEnabled(vendor, enabled, await actor());
     revalidatePath('/voices');
     return {
       ok: true,
-      message: `Added ${voice.name}. ElevenLabs spoke the preview, so it works on our plan. It is off: listen, then switch it on.`,
+      message: `${status.name} is ${enabled ? 'on' : 'off'} for new moments.`,
+      errors: {},
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+/** Every voice Inworld offers, for the Add dialog. */
+export async function inworldLibraryAction(): Promise<
+  { ok: true; voices: InworldLibraryVoice[] } | { ok: false; message: string }
+> {
+  await requireAdmin();
+  try {
+    return { ok: true, voices: (await inworldLibrary()).voices };
+  } catch (error) {
+    return { ok: false, message: failure(error).message };
+  }
+}
+
+/** One Inworld sample, as base64 mp3. */
+export async function inworldPreviewAction(
+  voiceId: string,
+): Promise<{ ok: true; audioBase64: string } | { ok: false; message: string }> {
+  await requireAdmin();
+  if (typeof voiceId !== 'string' || !voiceId || voiceId.length > 100) {
+    return { ok: false, message: 'Reload the page.' };
+  }
+  try {
+    return { ok: true, audioBase64: (await inworldPreview(voiceId)).audioBase64 };
+  } catch (error) {
+    return { ok: false, message: failure(error).message };
+  }
+}
+
+/**
+ * Adds a voice from just its ID, or an ElevenLabs link (owner, 2026-12-18): the
+ * backend fills in the details, speaks the preview, and saves it off.
+ */
+export async function importVoiceAction(
+  source: string,
+  vendor: Vendor = 'elevenlabs',
+): Promise<VoiceActionResult> {
+  await requireAdmin();
+  if (!VENDORS.includes(vendor)) return fail('Reload the page.');
+  const text = typeof source === 'string' ? source.trim() : '';
+  if (!text) return fail(`Paste an ${VENDOR_NAMES[vendor]} voice ID or link.`);
+  if (text.length > 500) return fail('That is too long for a voice ID or link.');
+  try {
+    const voice = await importVoice(text, vendor, await actor());
+    revalidatePath('/voices');
+    return {
+      ok: true,
+      message: `Added ${voice.name}. ${VENDOR_NAMES[vendor]} spoke the preview, so it works on our plan. It is off: listen, then switch it on.`,
       errors: {},
       voice,
     };
@@ -100,11 +159,11 @@ export async function updateVoiceAction(
 ): Promise<VoiceActionResult> {
   await requireAdmin();
   if (!KEY_PATTERN.test(key)) return fail('Unknown voice. Reload the page.');
-  const parsed = parseVoiceForm(values, 'edit');
-  if (!parsed.ok) return fail('Fix the highlighted fields and save again.', parsed.errors);
   try {
     const before = (await listVoices()).voices.find((v) => v.key === key);
     if (!before) return fail('That voice no longer exists. Reload the page.');
+    const parsed = parseVoiceForm(values, 'edit', vendorOf(before));
+    if (!parsed.ok) return fail('Fix the highlighted fields and save again.', parsed.errors);
     const patch = voicePatch(before, parsed.value);
     if (Object.keys(patch).length === 0)
       return { ok: true, message: 'Nothing changed.', errors: {} };
@@ -145,8 +204,8 @@ export async function regeneratePreviewAction(key: string): Promise<VoiceActionR
 }
 
 /**
- * Makes a voice the default: everyone who has not chosen a voice hears it in
- * their next moments. Users who chose a voice keep theirs.
+ * Makes a voice its vendor's default: everyone who has not chosen a voice
+ * hears it in their next moments, when that vendor speaks. Users who chose a voice keep theirs.
  */
 export async function makeDefaultVoiceAction(key: string): Promise<VoiceActionResult> {
   await requireAdmin();
@@ -156,7 +215,7 @@ export async function makeDefaultVoiceAction(key: string): Promise<VoiceActionRe
     revalidatePath('/voices');
     return {
       ok: true,
-      message: `${voice.name} is now the default voice: everyone who hasn’t picked a voice hears it in new moments. ${LIVE_SOON}`,
+      message: `${voice.name} is now the default ${VENDOR_NAMES[vendorOf(voice)]} voice. ${LIVE_SOON}`,
       errors: {},
       voice,
     };
@@ -165,7 +224,7 @@ export async function makeDefaultVoiceAction(key: string): Promise<VoiceActionRe
   }
 }
 
-/** Puts a voice back on ElevenLabs' own settings (speed 1, no slow-down). Re-speaks the preview. */
+/** Puts a voice back on its vendor's own settings (speed 1, no slow-down). Re-speaks the preview. */
 export async function resetVoiceSettingsAction(key: string): Promise<VoiceActionResult> {
   await requireAdmin();
   if (!KEY_PATTERN.test(key)) return fail('Reload the page.');
@@ -174,7 +233,7 @@ export async function resetVoiceSettingsAction(key: string): Promise<VoiceAction
     revalidatePath('/voices');
     return {
       ok: true,
-      message: `${voice.name} is back on ElevenLabs’ own settings. ${LIVE_SOON}`,
+      message: `${voice.name} is back on ${VENDOR_NAMES[vendorOf(voice)]}’s own settings. ${LIVE_SOON}`,
       errors: {},
       voice,
     };

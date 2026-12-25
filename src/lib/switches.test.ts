@@ -18,7 +18,7 @@ const BASE = { updatedBy: 'Mehul', revision: '2026-11-30 10:00:00+00' };
 describe('parseSwitchesForm (#28 item 9)', () => {
   it('reads checkboxes as on only when sent, and blank messages as null', () => {
     const parsed = parseSwitchesForm(
-      form({ ...BASE, maintenanceEnabled: 'on', maintenanceMessage: '  ', ttsProvider: 'default' }),
+      form({ ...BASE, maintenanceEnabled: 'on', maintenanceMessage: '  ' }),
     );
     assert.deepEqual(parsed, {
       ok: true,
@@ -28,7 +28,6 @@ describe('parseSwitchesForm (#28 item 9)', () => {
         ambientMusicEnabled: false,
         generationPaused: false,
         generationPausedMessage: null,
-        ttsProvider: null,
         ownVoiceEnabled: false,
         razorpayUcbEnabled: false,
         updatedBy: 'Mehul',
@@ -37,35 +36,31 @@ describe('parseSwitchesForm (#28 item 9)', () => {
     });
   });
 
-  it('accepts a known voice provider and trimmed messages', () => {
+  it('trims messages', () => {
     const parsed = parseSwitchesForm(
       form({
         ...BASE,
         ambientMusicEnabled: 'on',
         generationPaused: 'on',
         generationPausedMessage: '  Back at 6  ',
-        ttsProvider: 'openai',
       }),
     );
     assert.equal(parsed.ok, true);
     if (parsed.ok) {
-      assert.equal(parsed.value.ttsProvider, 'openai');
       assert.equal(parsed.value.generationPausedMessage, 'Back at 6');
       assert.equal(parsed.value.generationPaused, true);
     }
   });
 
-  it('refuses an unknown provider, an over-long message, and a missing name', () => {
+  it('refuses an over-long message and a missing name', () => {
     const parsed = parseSwitchesForm(
       form({
         revision: 'r',
-        ttsProvider: 'someone-else',
         maintenanceMessage: 'x'.repeat(SWITCH_MESSAGE_MAX + 1),
       }),
     );
     assert.equal(parsed.ok, false);
     if (!parsed.ok) {
-      assert.ok(parsed.errors.ttsProvider);
       assert.ok(parsed.errors.maintenanceMessage);
       assert.ok(parsed.errors.updatedBy);
     }
@@ -139,6 +134,16 @@ describe('describeChange', () => {
     );
   });
 
+  it('logs the voice vendor switches', () => {
+    assert.deepEqual(
+      describeChange(
+        { inworld_enabled: false, elevenlabs_enabled: true },
+        { inworld_enabled: true, elevenlabs_enabled: false },
+      ),
+      ['Inworld voices on', 'ElevenLabs voices off'],
+    );
+  });
+
   it('says nothing for no change', () => {
     assert.deepEqual(describeChange({ generation_paused: true }, { generation_paused: true }), []);
   });
@@ -165,21 +170,21 @@ describe('pendingConfirms', () => {
 
 describe('optionalSwitchColumns parameter numbering', () => {
   const input = { ownVoiceEnabled: true, razorpayUcbEnabled: false };
-  it('numbers from $9 across every column-presence combination', () => {
+  it('numbers from $8 across every column-presence combination', () => {
     assert.deepEqual(optionalSwitchColumns(input, { ownVoice: false, razorpay: false }), {
       set: '',
       params: [],
     });
     assert.deepEqual(optionalSwitchColumns(input, { ownVoice: true, razorpay: false }), {
-      set: ', own_voice_enabled = $9',
+      set: ', own_voice_enabled = $8',
       params: [true],
     });
     assert.deepEqual(optionalSwitchColumns(input, { ownVoice: false, razorpay: true }), {
-      set: ', razorpay_ucb = $9',
+      set: ', razorpay_ucb = $8',
       params: [false],
     });
     assert.deepEqual(optionalSwitchColumns(input, { ownVoice: true, razorpay: true }), {
-      set: ', own_voice_enabled = $9, razorpay_ucb = $10',
+      set: ', own_voice_enabled = $8, razorpay_ucb = $9',
       params: [true, false],
     });
   });

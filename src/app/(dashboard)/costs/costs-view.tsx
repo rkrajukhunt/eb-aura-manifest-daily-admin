@@ -254,7 +254,7 @@ function Costs({ data, range }: { data: CostsResult; range: CostRange }) {
             </SectionCard>
             <SectionCard
               title="By provider"
-              description="Who actually voiced it: OpenAI here usually means ElevenLabs failed and the backend fell back"
+              description="Who actually voiced it: OpenAI here usually means the voice providers failed and it stood in"
               flush
             >
               {voice.byProvider.length === 0 ? (

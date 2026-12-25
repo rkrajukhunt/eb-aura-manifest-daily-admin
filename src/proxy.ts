@@ -29,10 +29,12 @@ function backendOrigin(): string[] {
 /**
  * Where the Voices page may play audio from: our backend's previews, and
  * ElevenLabs' own library samples for voices that have no preview of ours yet.
+ * Inworld's samples arrive from our backend as data: URLs.
  * Without this, default-src 'self' blocks every preview.
  */
 const MEDIA_SRC = [
   "'self'",
+  'data:',
   ...backendOrigin(),
   'https://storage.googleapis.com',
   'https://api.elevenlabs.io',
