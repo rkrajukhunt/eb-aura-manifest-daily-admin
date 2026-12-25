@@ -84,6 +84,7 @@ describe('error codes', () => {
     assert.equal(errorLabel('stale_abandoned'), 'Stuck, given up after 5 minutes');
     assert.equal(errorLabel('openai_http_429'), 'OpenAI HTTP 429');
     assert.equal(errorLabel('elevenlabs_http_500'), 'ElevenLabs HTTP 500');
+    assert.equal(errorLabel('inworld_http_402'), 'Inworld HTTP 402');
     assert.equal(errorLabel('something_new'), 'something new');
   });
 

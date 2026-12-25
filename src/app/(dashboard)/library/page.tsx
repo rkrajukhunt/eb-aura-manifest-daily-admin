@@ -12,6 +12,7 @@ import {
 } from '@/lib/admin-api';
 import { requireAdmin } from '@/lib/auth';
 import type { AdminCollection } from '@/lib/library';
+import { VENDORS, vendorOf } from '@/lib/voices';
 import { musicBedOptions, type BedOption } from '@/lib/music';
 
 import { LibraryView } from './library-view';
@@ -59,9 +60,15 @@ export default async function LibraryPage() {
     beds = musicBedOptions(music.beds);
     // Every track's name, on or off, so older script tracks still show theirs.
     bedNames = Object.fromEntries(music.beds.map((b) => [b.key, b.name]));
+    // Each vendor has a default; the one that speaks first is the default here.
+    const first = VENDORS.find((id) => catalog.vendors?.some((v) => v.id === id && v.live));
     voices = catalog.voices
       .filter((v) => v.active)
-      .map((v) => ({ key: v.key, name: v.name, isDefault: v.isDefault }));
+      .map((v) => ({
+        key: v.key,
+        name: v.name,
+        isDefault: v.isDefault && vendorOf(v) === (first ?? 'elevenlabs'),
+      }));
   } catch (error) {
     problem =
       error instanceof AdminApiError

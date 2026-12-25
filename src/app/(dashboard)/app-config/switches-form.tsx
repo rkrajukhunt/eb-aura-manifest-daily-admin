@@ -1,6 +1,7 @@
 'use client';
 
 import { useForm } from '@tanstack/react-form';
+import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
 
 import { fieldError, FormField } from '@/components/admin/form-field';
@@ -15,20 +16,11 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import {
   pendingConfirms,
   SWITCH_MESSAGE_MAX,
-  TTS_PROVIDER_LABELS,
-  TTS_PROVIDERS,
   type AppSwitchesRow,
   type SwitchField,
 } from '@/lib/switches';
@@ -42,7 +34,6 @@ interface Values {
   ambientMusicEnabled: boolean;
   generationPaused: boolean;
   generationPausedMessage: string;
-  ttsProvider: string;
   ownVoiceEnabled: boolean;
   razorpayUcbEnabled: boolean;
 }
@@ -107,7 +98,6 @@ export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
       ambientMusicEnabled: row.ambientMusicEnabled,
       generationPaused: row.generationPaused,
       generationPausedMessage: row.generationPausedMessage ?? '',
-      ttsProvider: row.ttsProvider ?? 'default',
       ownVoiceEnabled: row.ownVoiceEnabled,
       razorpayUcbEnabled: row.razorpayUcbEnabled,
     } satisfies Values,
@@ -273,36 +263,13 @@ export function SwitchesForm({ row }: { row: AppSwitchesRow }) {
         )}
       </form.Field>
 
-      <form.Field name="ttsProvider">
-        {(field) => (
-          <FormField
-            id="switch-tts"
-            label="Voice provider"
-            hint="Used for new moments. A provider the backend has no key for is ignored."
-            error={serverErrors.ttsProvider}
-          >
-            <Select
-              value={field.state.value}
-              onValueChange={(value) => {
-                clearServerError('ttsProvider');
-                field.handleChange(value);
-              }}
-            >
-              <SelectTrigger className="w-full sm:w-72">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="default">{TTS_PROVIDER_LABELS.default}</SelectItem>
-                {TTS_PROVIDERS.map((provider) => (
-                  <SelectItem key={provider} value={provider}>
-                    {TTS_PROVIDER_LABELS[provider]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FormField>
-        )}
-      </form.Field>
+      <p className="text-sm text-muted-foreground">
+        The voice providers, Inworld and ElevenLabs, are switched on and off on the{' '}
+        <Link href="/voices" className="underline underline-offset-4 hover:text-foreground">
+          Voices page
+        </Link>
+        .
+      </p>
 
       {serverErrors.revision || serverErrors.updatedBy ? (
         <p role="alert" className="text-sm font-medium text-destructive">

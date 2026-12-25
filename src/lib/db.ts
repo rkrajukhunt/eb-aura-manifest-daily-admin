@@ -337,16 +337,15 @@ export async function updateAppSwitches(input: AppSwitchesUpdate): Promise<'save
     const result = await client.query(
       `update public.app_switches
           set maintenance_enabled = $1, maintenance_message = $2, ambient_music_enabled = $3,
-              generation_paused = $4, generation_paused_message = $5, tts_provider = $6,
-              updated_by = $7${extraSet}
-        where id = 1 and updated_at = $8::timestamptz`,
+              generation_paused = $4, generation_paused_message = $5,
+              updated_by = $6${extraSet}
+        where id = 1 and updated_at = $7::timestamptz`,
       [
         input.maintenanceEnabled,
         input.maintenanceMessage,
         input.ambientMusicEnabled,
         input.generationPaused,
         input.generationPausedMessage,
-        input.ttsProvider,
         input.updatedBy,
         input.revision,
         ...extra,

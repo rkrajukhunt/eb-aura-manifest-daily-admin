@@ -201,7 +201,7 @@ function Profit({ data, period }: { data: ProfitResult; period: Period }) {
             format={(v) => formatMoney(v)}
             series={[
               { key: 'llm', label: 'OpenAI', slot: 1 },
-              { key: 'voice', label: 'Voice (ElevenLabs)', slot: 4 },
+              { key: 'voice', label: 'Voice', slot: 4 },
             ]}
             data={rows.map((r) => ({
               key: r.start,
@@ -276,9 +276,10 @@ function Profit({ data, period }: { data: ProfitResult; period: Period }) {
 
       <p className="flex items-start gap-2 text-xs text-muted-foreground">
         <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        Voice cost is ElevenLabs credits at the Starter price ($5 / 30,000), set by the backend.
-        Revenue is RevenueCat&apos;s, before the App Store and Google Play take{' '}
-        {formatShare(STORE_FEE)}. Sandbox (test) purchases are not in RevenueCat&apos;s revenue.
+        Voice cost is Inworld’s list price per character plus ElevenLabs credits at the Starter
+        price ($5 / 30,000), both set by the backend. Revenue is RevenueCat&apos;s, before the App
+        Store and Google Play take {formatShare(STORE_FEE)}. Sandbox (test) purchases are not in
+        RevenueCat&apos;s revenue.
       </p>
     </>
   );

@@ -7,11 +7,8 @@
 export const SWITCH_MESSAGE_MAX = 280;
 export const ACTOR_MAX = 80;
 
-export const TTS_PROVIDERS = ['elevenlabs', 'openai'] as const;
-export type SwitchTtsProvider = (typeof TTS_PROVIDERS)[number];
-
-export const TTS_PROVIDER_LABELS: Record<SwitchTtsProvider | 'default', string> = {
-  default: 'Backend default (TTS_PROVIDER)',
+/** The old voice-provider dropdown (gone 2026-12-25, see the Voices page): old log lines only. */
+const TTS_PROVIDER_LABELS: Record<string, string> = {
   elevenlabs: 'ElevenLabs',
   openai: 'OpenAI',
 };
@@ -22,7 +19,6 @@ export interface AppSwitchesRow {
   ambientMusicEnabled: boolean;
   generationPaused: boolean;
   generationPausedMessage: string | null;
-  ttsProvider: SwitchTtsProvider | null;
   /** Own voice allowed (#28 item 9). Can only turn it off: OWN_VOICE_ENABLED must be on too. */
   ownVoiceEnabled: boolean;
   /** False before the backend's 20261201010000 migration: the switch can't be saved yet. */
@@ -43,7 +39,6 @@ export interface AppSwitchesUpdate {
   ambientMusicEnabled: boolean;
   generationPaused: boolean;
   generationPausedMessage: string | null;
-  ttsProvider: SwitchTtsProvider | null;
   ownVoiceEnabled: boolean;
   razorpayUcbEnabled: boolean;
   updatedBy: string;
@@ -51,7 +46,7 @@ export interface AppSwitchesUpdate {
 }
 
 export type SwitchField =
-  'maintenanceMessage' | 'generationPausedMessage' | 'ttsProvider' | 'updatedBy' | 'revision';
+  'maintenanceMessage' | 'generationPausedMessage' | 'updatedBy' | 'revision';
 
 export type ParsedSwitches =
   | { ok: true; value: AppSwitchesUpdate }
@@ -85,16 +80,6 @@ export function parseSwitchesForm(form: FormLike): ParsedSwitches {
     errors.generationPausedMessage = `Keep it to ${SWITCH_MESSAGE_MAX} characters.`;
   }
 
-  const provider = text(form, 'ttsProvider');
-  let ttsProvider: SwitchTtsProvider | null = null;
-  if (provider && provider !== 'default') {
-    if ((TTS_PROVIDERS as readonly string[]).includes(provider)) {
-      ttsProvider = provider as SwitchTtsProvider;
-    } else {
-      errors.ttsProvider = 'Pick a voice provider from the list.';
-    }
-  }
-
   const updatedBy = text(form, 'updatedBy');
   if (!updatedBy) errors.updatedBy = 'Add your name, for the change log.';
   else if (updatedBy.length > ACTOR_MAX) errors.updatedBy = `Keep it to ${ACTOR_MAX} characters.`;
@@ -111,7 +96,6 @@ export function parseSwitchesForm(form: FormLike): ParsedSwitches {
       ambientMusicEnabled: checked(form, 'ambientMusicEnabled'),
       generationPaused: checked(form, 'generationPaused'),
       generationPausedMessage: generationPausedMessage || null,
-      ttsProvider,
       ownVoiceEnabled: checked(form, 'ownVoiceEnabled'),
       razorpayUcbEnabled: checked(form, 'razorpayUcbEnabled'),
       updatedBy,
@@ -133,13 +117,12 @@ export function describeChange(
   flip('ambient_music_enabled', 'Ambient music on', 'Ambient music off');
   flip('generation_paused', 'New generation paused', 'New generation resumed');
   flip('own_voice_enabled', 'Own voice on', 'Own voice off');
+  flip('inworld_enabled', 'Inworld voices on', 'Inworld voices off');
+  flip('elevenlabs_enabled', 'ElevenLabs voices on', 'ElevenLabs voices off');
   flip('razorpay_ucb', 'Razorpay in India (Android) on', 'Razorpay in India (Android) off');
   if (before.tts_provider !== after.tts_provider) {
-    const name = (value: unknown) =>
-      typeof value === 'string' && value in TTS_PROVIDER_LABELS
-        ? TTS_PROVIDER_LABELS[value as SwitchTtsProvider]
-        : TTS_PROVIDER_LABELS.default;
-    lines.push(`Voice: ${name(after.tts_provider)}`);
+    const name = TTS_PROVIDER_LABELS[String(after.tts_provider)];
+    lines.push(`Voice: ${name ?? 'Backend default (TTS_PROVIDER)'}`);
   }
   if (before.maintenance_message !== after.maintenance_message) {
     lines.push('Maintenance message edited');
@@ -163,7 +146,7 @@ export function pendingConfirms(
 
 /**
  * The optional columns of the switches update: each is written only when the
- * database has it. $1-$8 are fixed (revision is $8), so these start at $9.
+ * database has it. $1-$7 are fixed (revision is $7), so these start at $8.
  */
 export function optionalSwitchColumns(
   input: { ownVoiceEnabled: boolean; razorpayUcbEnabled: boolean },
@@ -173,11 +156,11 @@ export function optionalSwitchColumns(
   let set = '';
   if (has.ownVoice) {
     params.push(input.ownVoiceEnabled);
-    set += `, own_voice_enabled = $${8 + params.length}`;
+    set += `, own_voice_enabled = $${7 + params.length}`;
   }
   if (has.razorpay) {
     params.push(input.razorpayUcbEnabled);
-    set += `, razorpay_ucb = $${8 + params.length}`;
+    set += `, razorpay_ucb = $${7 + params.length}`;
   }
   return { set, params };
 }

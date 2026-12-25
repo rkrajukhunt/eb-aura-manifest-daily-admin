@@ -28,7 +28,7 @@ import {
 import { PLAN_SQL, type PlanStatus } from './plan';
 import type { UserCostStats } from './pricing';
 import { PERIOD_COUNT, type Period, type ProfitRow } from './profit';
-import { describeChange, type AppSwitchesRow, type SwitchTtsProvider } from './switches';
+import { describeChange, type AppSwitchesRow } from './switches';
 import { COST_RANGE_DAYS, type CostRange } from './costs';
 import { QUALITY_RANGE_DAYS, type QualityRange } from './quality';
 import { RATING_RANGE_DAYS, type RatingRange } from './ratings';
@@ -3885,7 +3885,6 @@ export async function getAppSwitches(options?: {
           ambient_music_enabled: boolean;
           generation_paused: boolean;
           generation_paused_message: string | null;
-          tts_provider: SwitchTtsProvider | null;
           own_voice_enabled: boolean;
           own_voice_available: boolean;
           razorpay_ucb: boolean;
@@ -3897,7 +3896,7 @@ export async function getAppSwitches(options?: {
           // own_voice_enabled and razorpay_ucb through to_jsonb: a database before the backend's
           // 20261201010000 migration has no such column, and the page must still load.
           `select maintenance_enabled, maintenance_message, ambient_music_enabled,
-                  generation_paused, generation_paused_message, tts_provider,
+                  generation_paused, generation_paused_message,
                   coalesce((to_jsonb(s) ->> 'own_voice_enabled')::boolean, true) as own_voice_enabled,
                   to_jsonb(s) ? 'own_voice_enabled' as own_voice_available,
                   coalesce((to_jsonb(s) ->> 'razorpay_ucb')::boolean, false) as razorpay_ucb,
@@ -3925,7 +3924,6 @@ export async function getAppSwitches(options?: {
             ambientMusicEnabled: row.ambient_music_enabled,
             generationPaused: row.generation_paused,
             generationPausedMessage: row.generation_paused_message,
-            ttsProvider: row.tts_provider,
             ownVoiceEnabled: row.own_voice_enabled,
             ownVoiceAvailable: row.own_voice_available,
             razorpayUcbEnabled: row.razorpay_ucb,

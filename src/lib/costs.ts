@@ -63,6 +63,7 @@ export function formatAudioLength(ms: number): string {
 }
 
 export const PROVIDER_LABELS: Record<string, string> = {
+  inworld: 'Inworld',
   elevenlabs: 'ElevenLabs',
   openai: 'OpenAI (fallback or chosen)',
   mock: 'Mock (no real voice)',

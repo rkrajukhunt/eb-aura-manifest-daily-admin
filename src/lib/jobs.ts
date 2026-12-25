@@ -150,9 +150,15 @@ export const ERROR_LABELS: Record<string, string> = {
   provider_error: 'Provider error',
 };
 
+const VENDORS: Record<string, string> = {
+  openai: 'OpenAI',
+  elevenlabs: 'ElevenLabs',
+  inworld: 'Inworld',
+};
+
 export function errorLabel(kind: string): string {
   if (ERROR_LABELS[kind]) return ERROR_LABELS[kind];
-  const http = /^(openai|elevenlabs)_http_(\d{3})$/.exec(kind);
-  if (http) return `${http[1] === 'openai' ? 'OpenAI' : 'ElevenLabs'} HTTP ${http[2]}`;
+  const http = /^(openai|elevenlabs|inworld)_http_(\d{3})$/.exec(kind);
+  if (http) return `${VENDORS[http[1]!]} HTTP ${http[2]}`;
   return kind.replaceAll('_', ' ');
 }

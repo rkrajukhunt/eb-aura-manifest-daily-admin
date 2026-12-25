@@ -6,7 +6,7 @@
  *
  * Revenue is RevenueCat's (revenuecat_metrics_daily, gross, before the
  * store's cut). Costs are what we record per call: OpenAI (llm_usage) and
- * voice (voice_usage: ElevenLabs credits at the plan price, or OpenAI TTS).
+ * voice (voice_usage: Inworld, ElevenLabs credits at the plan price, or OpenAI TTS).
  * Hosting, storage and other fixed costs are not in here.
  */
 

@@ -315,7 +315,7 @@ export function LibraryView({
                             size="icon-sm"
                             variant="ghost"
                             aria-label={`Voice ${t.title} again`}
-                            title="Voice the script again on ElevenLabs"
+                            title="Voice the script again"
                             disabled={busy !== null}
                             onClick={() => run(`${t.id}:voice`, () => revoiceTrackAction(t.id))}
                           >
@@ -573,8 +573,8 @@ function ScriptTrackDialog({
         <DialogHeader>
           <DialogTitle>Add a track to {collection.title}</DialogTitle>
           <DialogDescription>
-            We voice the script on ElevenLabs and mix the music under it when you save. A minute of
-            speech takes about 10–30 seconds.
+            We voice the script and mix the music under it when you save. A minute of speech takes
+            about 10–30 seconds.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
