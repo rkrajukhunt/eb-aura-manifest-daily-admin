@@ -736,12 +736,13 @@ function SoundSettings({
             label="Delivery"
             hint={DELIVERY_HELP[values.deliveryMode as DeliveryMode]}
             error={errors.deliveryMode}
+            className="content-start"
           >
             <Select
               value={String(values.deliveryMode)}
               onValueChange={(mode) => onChange('deliveryMode', mode)}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label="Delivery">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
