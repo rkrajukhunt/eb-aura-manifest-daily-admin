@@ -10,6 +10,7 @@ import type {
   PurgeOptions,
 } from './test-users';
 import type { AdminBed } from './music';
+import type { RefundQuotes } from './refunds';
 import type { AdminVoice, InworldLibraryVoice, Vendor, VendorStatus } from './voices';
 import type { AdminCollection, AdminTrack, UploadType } from './library';
 
@@ -147,6 +148,11 @@ export function markInternal(input: {
   actor: string;
 }): Promise<{ actionId: string; outcome: 'marked' | 'already_internal' }> {
   return call('POST', 'internal-accounts', input);
+}
+
+/** What each payment of a user is still worth (read-only; nothing is refunded). */
+export function getRefundQuotes(userId: string): Promise<RefundQuotes> {
+  return call('GET', `users/${encodeURIComponent(userId)}/refund-quotes`);
 }
 
 /** Every voice, on or off, and each vendor's state (absent from an older backend). */
