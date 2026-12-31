@@ -17,6 +17,8 @@ export const REFRESH_GROUPS = {
   users: ['users'],
   user: ['user', 'user-ai', 'user-voice'],
   'user-data': ['user-data'],
+  // Not cached: every read asks the stores again.
+  'refund-quotes': [],
   subscriptions: ['subscriptions'],
   jobs: ['jobs'],
   'razorpay-failures': ['razorpay-failures'],

@@ -1,9 +1,16 @@
 import 'server-only';
 
-import { AdminApiError, adminApiHost, adminApiState, listTestUsers } from './admin-api';
+import {
+  AdminApiError,
+  adminApiHost,
+  adminApiState,
+  getRefundQuotes,
+  listTestUsers,
+} from './admin-api';
 import { inrPerUsd, type AdsRange } from './ads';
 import { getAds } from './ads-queries';
 import type { AiUsageParams } from './ai-usage';
+import type { RefundCardData } from './refunds';
 import type { SupportParams, UserDataPages, UserDetailPages } from './params';
 import {
   getAiCostSummary,
@@ -61,6 +68,16 @@ export async function loadUser(id: string, pages: UserDetailPages) {
   return user ? { user, ai, voice } : null;
 }
 export type UserPageData = NonNullable<Awaited<ReturnType<typeof loadUser>>>;
+
+/** The refund card. A backend problem becomes a sentence: the rest of the page still works. */
+export async function loadRefundQuotes(id: string): Promise<RefundCardData> {
+  try {
+    return { ok: true, data: await getRefundQuotes(id) };
+  } catch (error) {
+    if (error instanceof AdminApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
 
 /** What she shared: answers, profile, memory, journal, moments. Null = no such user. */
 export function loadUserData(id: string, pages: UserDataPages) {

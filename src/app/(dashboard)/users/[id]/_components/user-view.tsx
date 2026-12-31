@@ -55,6 +55,7 @@ import type { TimelineEvent, UserAiUsage, UserVoiceUsage } from '@/lib/queries';
 import { ApiError } from '@/queries/fetch-json';
 import { userQuery } from '@/queries/user';
 
+import { RefundCard } from './refund-card';
 import { SupportCard } from './support-card';
 import { MiniStat, UserHeader } from './user-header';
 
@@ -416,6 +417,10 @@ function UserPage({ data, pages }: { data: UserPageData; pages: UserDetailPages 
               <EmptyState title="Free — no subscription record" />
             )}
           </SectionCard>
+
+          {subscription || razorpay?.subscriptions.length ? (
+            <RefundCard id={profile.id} timeZone={timeZone} />
+          ) : null}
 
           {razorpay && (razorpay.subscriptions.length > 0 || razorpay.transactions.length > 0) ? (
             <SectionCard title="Razorpay">
