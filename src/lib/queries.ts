@@ -9,6 +9,7 @@ import { readOnly, readOnlyWeb, tableExists } from './db';
 import { installAppSql, installChannelSql } from './install-source';
 import { countryFromTimezone, timezonesForCountry } from './location';
 import { TIMEZONE_COUNTRY } from './timezone-countries';
+import type { TicketStatus } from './support';
 import { userSourceSql } from './user-source';
 import {
   isUuid,
@@ -16,7 +17,6 @@ import {
   PAGE_SIZE,
   pageOffset,
   parseFeedParams,
-  parseSupportParams,
   parseUserListParams,
   WINDOW_HOURS,
   type FeedParams,
@@ -331,21 +331,16 @@ declare global {
 
 /**
  * Quietly pre-warms default tab queries one-by-one after Overview loads so
- * clicking Users, Activity, Support, or App versions renders immediately.
+ * clicking Users, Activity, or App versions renders immediately.
  */
 function warmDashboardDefaults(): void {
   if (globalThis.__auraAdminWarming) return;
   const usersParams = parseUserListParams({});
   const feedParams = parseFeedParams({});
-  const supportParams = parseSupportParams({});
 
   const tasks: { key: string; run: () => Promise<unknown> }[] = [
     { key: `users:${JSON.stringify(usersParams)}`, run: () => listUsers(usersParams) },
     { key: `feed:${JSON.stringify(feedParams)}`, run: () => getFeed(feedParams) },
-    {
-      key: `support:${JSON.stringify(supportParams)}`,
-      run: () => getSupportMessages(supportParams),
-    },
     { key: 'app-config', run: () => getAppConfigs() },
   ].filter((t) => !hasCachedQuery(t.key));
 
@@ -1793,93 +1788,181 @@ export async function getAdminActions(limit = 20): Promise<AdminActions | null> 
 }
 
 // ---------------------------------------------------------------------------
-// Support messages
+// Support tickets (app) and messages (website)
 // ---------------------------------------------------------------------------
 
-export interface SupportMessageRow {
-  id: string;
+interface TicketPerson {
   user_id: string;
-  message: string;
-  reply_email: string | null;
-  platform: string | null;
-  app_version: string | null;
-  created_at: string;
-  /** The account behind the message; null when it is anonymous. */
+  /** The account behind the ticket; null when it is anonymous. */
   account_email: string | null;
   name: string | null;
   is_anonymous: boolean;
 }
 
-export interface SupportMessages {
+export interface SupportTicketRow extends TicketPerson {
+  id: string;
+  topic: string | null;
+  status: TicketStatus;
+  urgent: boolean;
+  platform: string | null;
+  app_version: string | null;
+  last_message_at: string;
+  /** The newest message and who wrote it. */
+  preview: string;
+  preview_author: 'user' | 'team';
+  messages: number;
+}
+
+export interface SupportTickets {
   timeZone: string;
   generatedAt: string;
-  rows: SupportMessageRow[];
+  rows: SupportTicketRow[];
   total: number;
-  /** Messages in the last 7 days, regardless of the search. */
-  lastWeek: number;
+  /** Tickets per status, regardless of the search. */
+  counts: Record<TicketStatus, number>;
   pageSize: number;
 }
 
+/** Joins that turn a ticket (`t`) into a person. */
+const TICKET_PERSON = `
+  left join auth.users u on u.id = t.user_id
+  left join public.profiles p on p.user_id = t.user_id`;
+const TICKET_PERSON_COLUMNS = `
+  t.user_id, u.email::text as account_email, p.name,
+  coalesce(u.is_anonymous, false) as is_anonymous`;
+
 /**
- * Support & Connect messages, newest first. Null when the table does not exist
- * yet (the migration has not reached this database), so the page can say so.
+ * Support tickets from the app, urgent and then newest first. Null when the
+ * table does not exist yet (the migration has not reached this database), so
+ * the page can say so. Never cached: a new ticket has to show.
  */
-export async function getSupportMessages(params: SupportParams): Promise<SupportMessages | null> {
-  return cachedQuery(`support:${JSON.stringify(params)}`, () => {
-    const values: unknown[] = [];
-    const bind = (value: unknown) => {
-      values.push(value);
-      return `$${values.length}`;
-    };
+export async function getSupportTickets(params: SupportParams): Promise<SupportTickets | null> {
+  const values: unknown[] = [];
+  const bind = (value: unknown) => {
+    values.push(value);
+    return `$${values.length}`;
+  };
 
-    let where = '';
-    if (params.q) {
-      const pattern = bind(likePattern(params.q));
-      where = `where (m.message ilike ${pattern} escape '\\'
-               or m.reply_email ilike ${pattern} escape '\\'
-               or u.email ilike ${pattern} escape '\\')`;
-    }
-    const limit = bind(PAGE_SIZE);
-    const offset = bind((params.page - 1) * PAGE_SIZE);
+  const where: string[] = [];
+  if (params.status !== 'all') where.push(`t.status = ${bind(params.status)}`);
+  if (params.q) {
+    const pattern = bind(likePattern(params.q));
+    where.push(`(t.reply_email ilike ${pattern} escape '\\'
+               or u.email ilike ${pattern} escape '\\'
+               or p.name ilike ${pattern} escape '\\'
+               or t.id::text ilike ${pattern} escape '\\'
+               or exists (select 1 from public.support_ticket_messages s
+                           where s.ticket_id = t.id and s.body ilike ${pattern} escape '\\'))`);
+  }
+  const limit = bind(PAGE_SIZE);
+  const offset = bind((params.page - 1) * PAGE_SIZE);
 
-    return readOnly(async (query, { timeZone }) => {
-      if (!(await tableExists(query, 'public.support_messages'))) return null;
+  return readOnly(async (query, { timeZone }) => {
+    if (!(await tableExists(query, 'public.support_tickets'))) return null;
 
-      const [row] = await query<{
-        rows: SupportMessageRow[];
-        total: number;
-        last_week: number;
-      }>(
-        `with filtered as (
-         select m.id, m.user_id, m.message, m.reply_email, m.platform, m.app_version, m.created_at,
-                u.email::text as account_email, p.name,
-                coalesce(u.is_anonymous, false) as is_anonymous
-           from public.support_messages m
-           left join auth.users u on u.id = m.user_id
-           left join public.profiles p on p.user_id = m.user_id
-           ${where}
+    const [row] = await query<{
+      rows: SupportTicketRow[];
+      total: number;
+      counts: Partial<Record<TicketStatus, number>>;
+    }>(
+      `with filtered as (
+         select t.id, t.topic, t.status, t.urgent, t.platform, t.app_version, t.last_message_at,
+                -- A closed or answered one is no longer waiting for us.
+                (t.urgent and t.status in ('open', 'in_progress')) as first,
+                ${TICKET_PERSON_COLUMNS}
+           from public.support_tickets t ${TICKET_PERSON}
+           ${where.length ? `where ${where.join(' and ')}` : ''}
        ),
        paged as (
-         select * from filtered
-         order by created_at desc
-         limit ${limit} offset ${offset}
+         select f.*, m.body as preview, m.author as preview_author,
+                (select count(*)::int from public.support_ticket_messages c
+                  where c.ticket_id = f.id) as messages
+           from (select * from filtered
+                  order by first desc, last_message_at desc
+                  limit ${limit} offset ${offset}) f
+           left join lateral (
+             select left(s.body, 300) as body, s.author
+               from public.support_ticket_messages s
+              where s.ticket_id = f.id
+              order by s.created_at desc limit 1
+           ) m on true
        )
        select
-         (select coalesce(jsonb_agg(paged order by paged.created_at desc), '[]'::jsonb) from paged) as rows,
+         (select coalesce(jsonb_agg(paged order by paged.first desc, paged.last_message_at desc), '[]'::jsonb)
+            from paged) as rows,
          (select count(*)::int from filtered) as total,
-         (select count(*)::int from public.support_messages where created_at >= now() - interval '7 days') as last_week`,
-        values,
-      );
+         (select coalesce(jsonb_object_agg(s.status, s.n), '{}'::jsonb)
+            from (select status, count(*)::int as n from public.support_tickets group by status) s
+         ) as counts`,
+      values,
+    );
 
-      return {
-        timeZone,
-        generatedAt: new Date().toISOString(),
-        rows: (row?.rows ?? []).map((r) => ({ ...r, created_at: toIso(r.created_at) })),
-        total: row?.total ?? 0,
-        lastWeek: row?.last_week ?? 0,
-        pageSize: PAGE_SIZE,
-      };
-    });
+    return {
+      timeZone,
+      generatedAt: new Date().toISOString(),
+      rows: (row?.rows ?? []).map((r) => ({ ...r, last_message_at: toIso(r.last_message_at) })),
+      total: row?.total ?? 0,
+      counts: { open: 0, in_progress: 0, answered: 0, closed: 0, ...row?.counts },
+      pageSize: PAGE_SIZE,
+    };
+  });
+}
+
+export interface SupportTicketDetail {
+  timeZone: string;
+  generatedAt: string;
+  ticket: TicketPerson & {
+    id: string;
+    topic: string | null;
+    status: TicketStatus;
+    urgent: boolean;
+    from_old_form: boolean;
+    reply_email: string | null;
+    platform: string | null;
+    app_version: string | null;
+  };
+  /** Oldest first. */
+  messages: {
+    id: string;
+    author: 'user' | 'team';
+    actor: string | null;
+    body: string;
+    created_at: string;
+  }[];
+  lastTeamMessageId: string | null;
+  /** They opened the conversation after the team's last message. */
+  seen: boolean;
+}
+
+/** One ticket with its conversation. Never cached: someone is answering it. */
+export async function getSupportTicket(id: string): Promise<SupportTicketDetail | null> {
+  return readOnly(async (query, { timeZone }) => {
+    if (!(await tableExists(query, 'public.support_tickets'))) return null;
+    const [row] = await query<SupportTicketDetail['ticket'] & { seen: boolean }>(
+      `select t.id, t.topic, t.status, t.urgent, t.from_old_form, t.reply_email, t.platform,
+              t.app_version, coalesce(t.user_read_at >= t.last_team_message_at, false) as seen,
+              ${TICKET_PERSON_COLUMNS}
+         from public.support_tickets t ${TICKET_PERSON}
+        where t.id = $1`,
+      [id],
+    );
+    if (!row) return null;
+    const messages = await query<SupportTicketDetail['messages'][number]>(
+      `select id, author, actor, body, created_at
+         from public.support_ticket_messages
+        where ticket_id = $1
+        order by created_at`,
+      [id],
+    );
+    const { seen, ...ticket } = row;
+    return {
+      timeZone,
+      generatedAt: new Date().toISOString(),
+      ticket,
+      messages: messages.map((m) => ({ ...m, created_at: toIso(m.created_at) })),
+      lastTeamMessageId: messages.findLast((m) => m.author === 'team')?.id ?? null,
+      seen,
+    };
   });
 }
 

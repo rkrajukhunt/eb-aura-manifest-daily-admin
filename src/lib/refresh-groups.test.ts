@@ -14,7 +14,7 @@ describe('groupsFor', () => {
       'user-sources',
       'link-clicks',
     ]);
-    assert.deepEqual(groupsFor(['support', 'users']), ['support', 'web-support', 'users']);
+    assert.deepEqual(groupsFor(['support', 'users']), ['web-support', 'users']);
   });
 
   it('ignores unknown, inherited and non-string names', () => {

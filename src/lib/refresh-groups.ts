@@ -32,7 +32,9 @@ export const REFRESH_GROUPS = {
   notifications: ['notifications'],
   messages: ['messages'],
   'ai-usage': ['ai-usage', 'tts-usage'],
-  support: ['support', 'web-support'],
+  // Tickets are never cached; only the website's inbox is.
+  support: ['web-support'],
+  'support-ticket': [],
   ads: ['ads'],
   'app-config': ['app-config', 'app-switches'],
   'test-users': ['admin-actions'],

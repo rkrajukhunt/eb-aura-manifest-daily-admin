@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { isAppleRelay, replyTarget, webCategoryLabel } from './support.ts';
+import {
+  isAppleRelay,
+  isTicketStatus,
+  replyTarget,
+  TICKET_STATUS_LABELS,
+  TICKET_STATUSES,
+  ticketTopicLabel,
+  webCategoryLabel,
+} from './support.ts';
+
+describe('tickets', () => {
+  it('has a label for every status and refuses an unknown one', () => {
+    for (const status of TICKET_STATUSES) assert.ok(TICKET_STATUS_LABELS[status]);
+    assert.equal(isTicketStatus('answered'), true);
+    assert.equal(isTicketStatus('solved'), false);
+  });
+
+  it('names a ticket that has no topic', () => {
+    assert.ok(ticketTopicLabel(null).length > 0);
+  });
+});
 
 describe('webCategoryLabel', () => {
   it('names each website topic, and passes an unknown one through', () => {

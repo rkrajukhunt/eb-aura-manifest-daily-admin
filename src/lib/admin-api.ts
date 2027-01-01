@@ -12,6 +12,7 @@ import type {
 import type { AudienceCount, cleanDraft, MessageAudience, SendProgress } from './messages';
 import type { AdminBed } from './music';
 import type { RefundQuotes } from './refunds';
+import type { ReplyResult, TicketStatus } from './support';
 import type { AdminVoice, InworldLibraryVoice, Vendor, VendorStatus } from './voices';
 import type { AdminCollection, AdminTrack, UploadType } from './library';
 
@@ -281,6 +282,23 @@ export function createMessage(
 /** Sends to the next 100 people waiting. */
 export function sendNextMessages(id: string): Promise<SendProgress> {
   return call('POST', `messages/${encodeURIComponent(id)}/send`);
+}
+
+// ── Support tickets (2027-01-01) ─────────────────────────────────────────────
+
+/** Saves the team's reply and tells the person with a push. */
+export function replyToTicket(
+  ticketId: string,
+  reply: { id: string; actor: string; message: string; seenMessageId: string },
+): Promise<ReplyResult> {
+  return call('POST', `support/tickets/${encodeURIComponent(ticketId)}/messages`, reply);
+}
+
+export function setTicketStatus(
+  ticketId: string,
+  input: { status: TicketStatus; seenMessageId: string },
+): Promise<{ ok: true }> {
+  return call('POST', `support/tickets/${encodeURIComponent(ticketId)}/status`, input);
 }
 
 // ── Library (2026-12-04) ─────────────────────────────────────────────────────

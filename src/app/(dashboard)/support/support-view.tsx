@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Mail, TriangleAlert } from 'lucide-react';
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { Avatar } from '@/components/admin/avatar';
@@ -21,14 +22,20 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useListParams } from '@/hooks/use-list-params';
 import { useLiveRefresh } from '@/hooks/use-live-refresh';
 import { formatNumber } from '@/lib/format';
-import { parseSupportParams, type SupportSource } from '@/lib/params';
-import type { SupportMessages, WebSupportMessages } from '@/lib/queries';
-import { isAppleRelay, replyTarget, webCategoryLabel } from '@/lib/support';
+import { parseSupportParams, type SupportSource, type TicketFilter } from '@/lib/params';
+import type { SupportTickets, WebSupportMessages } from '@/lib/queries';
+import {
+  TICKET_STATUS_LABELS,
+  TICKET_STATUSES,
+  ticketTopicLabel,
+  webCategoryLabel,
+} from '@/lib/support';
 import { supportQuery } from '@/queries/support';
 
-const KEYS = ['source', 'q', 'page'] as const;
+import { PlatformBadges, StatusBadge } from './ticket-badges';
+
+const KEYS = ['source', 'status', 'q', 'page'] as const;
 const REFRESH_SECONDS = 60;
-const PLATFORM_LABELS: Record<string, string> = { ios: 'iOS', android: 'Android' };
 
 type WebOk = Extract<WebSupportMessages, { status: 'ok' }>;
 
@@ -59,30 +66,29 @@ function ReplyButton({ email, subject }: { email: string; subject: string }) {
 
 export function SupportView() {
   const { params, update } = useListParams(KEYS, parseSupportParams);
-  const query = useQuery(supportQuery(params));
+  const query = useQuery({
+    ...supportQuery(params),
+    refetchOnMount: 'always',
+    // Tickets are read fresh each time; the website's inbox is cached.
+    refetchInterval: params.source === 'app' ? 30_000 : false,
+  });
   const live = useLiveRefresh(['support'], REFRESH_SECONDS);
   const data = query.data;
 
+  const counts = data?.source === 'app' ? data.app?.counts : undefined;
   const lastWeek =
-    data?.source === 'app'
-      ? data.app?.lastWeek
-      : data?.source === 'web' && data.web.status === 'ok'
-        ? data.web.lastWeek
-        : undefined;
+    data?.source === 'web' && data.web.status === 'ok' ? data.web.lastWeek : undefined;
 
   return (
     <PageBody>
       <PageHeader
         title="Support"
         description={
-          lastWeek === undefined
-            ? 'Both support inboxes, newest first. Read-only: reply by email.'
-            : weekSubtitle(
-                lastWeek,
-                params.source === 'web'
-                  ? 'from the support page on the website'
-                  : 'from Settings → Support & Connect in the app',
-              )
+          params.source === 'app'
+            ? 'Conversations with people in the app. Open one to answer it.'
+            : lastWeek === undefined
+              ? 'From the support page on the website. Reply by email.'
+              : weekSubtitle(lastWeek, 'from the support page on the website')
         }
         actions={
           <RefreshControls
@@ -100,13 +106,27 @@ export function SupportView() {
             { value: 'app', label: 'App' },
             { value: 'web', label: 'Website' },
           ]}
-          onChange={(source) => update({ source: source === 'app' ? null : source })}
+          onChange={(source) => update({ source: source === 'app' ? null : source, status: null })}
         />
+        {params.source === 'app' ? (
+          <RangeTabs<TicketFilter>
+            label="Status"
+            value={params.status}
+            options={[
+              ...TICKET_STATUSES.map((status) => ({
+                value: status,
+                label: `${TICKET_STATUS_LABELS[status]}${counts ? ` ${formatNumber(counts[status])}` : ''}`,
+              })),
+              { value: 'all', label: 'All' },
+            ]}
+            onChange={(status) => update({ status: status === 'open' ? null : status })}
+          />
+        ) : null}
         <SearchInput
           value={params.q}
           onChange={(q) => update({ q })}
           placeholder={
-            params.source === 'web' ? 'Message text, name or email' : 'Message text or email'
+            params.source === 'web' ? 'Message text, name or email' : 'Message text, name or email'
           }
         />
       </FilterBar>
@@ -114,9 +134,14 @@ export function SupportView() {
       {data ? (
         data.source === 'app' ? (
           data.app ? (
-            <AppInbox data={data.app} page={params.page} searching={Boolean(params.q)} />
+            <TicketInbox
+              data={data.app}
+              page={params.page}
+              searching={Boolean(params.q)}
+              status={params.status}
+            />
           ) : (
-            <Notice title="The support_messages table doesn’t exist on this database yet.">
+            <Notice title="The support_tickets table doesn’t exist on this database yet.">
               <p>Deploy the backend so its migration runs, then reload.</p>
             </Notice>
           )
@@ -207,14 +232,16 @@ function Message({
   );
 }
 
-function AppInbox({
+function TicketInbox({
   data,
   page,
   searching,
+  status,
 }: {
-  data: SupportMessages;
+  data: SupportTickets;
   page: number;
   searching: boolean;
+  status: TicketFilter;
 }) {
   const now = Date.parse(data.generatedAt);
   return (
@@ -225,67 +252,44 @@ function AppInbox({
       pageSize={data.pageSize}
       empty={
         searching
-          ? { title: 'No messages match that search', body: 'Try a different word or email.' }
-          : {
-              title: 'No messages yet',
-              body: 'Messages sent from Settings → Support & Connect in the app appear here.',
-            }
+          ? { title: 'No tickets match that search', body: 'Try another word, email or status.' }
+          : status === 'open'
+            ? { title: 'Nobody is waiting for an answer', body: 'New tickets appear here.' }
+            : { title: 'No tickets here', body: 'Tickets opened in the app appear here.' }
       }
     >
-      {data.rows.map((row) => {
-        const reply = replyTarget(row);
-        return (
-          <Message
-            key={row.id}
-            who={
-              <UserCell
-                id={row.user_id}
-                name={row.name}
-                email={row.account_email}
-                anonymous={row.is_anonymous}
-              />
-            }
-            at={<Time iso={row.created_at} timeZone={data.timeZone} now={now} />}
-            message={row.message}
-            badges={
-              <>
-                {reply ? (
-                  <ReplyButton email={reply.email} subject="Re: your message to Aura" />
-                ) : (
-                  <Badge variant="outline" title="Anonymous account, and they typed no email">
-                    No reply email
-                  </Badge>
-                )}
-                {reply?.source === 'typed' ? (
-                  <Badge variant="outline" title="They typed this email in the form">
-                    Typed in form
-                  </Badge>
-                ) : null}
-                {reply?.source === 'account' ? (
-                  <Badge
-                    variant="outline"
-                    title="They left the email field blank, so this is the email they signed in with"
-                  >
-                    Sign-in email
-                  </Badge>
-                ) : null}
-                {isAppleRelay(reply?.email) ? (
-                  <Badge
-                    variant="secondary"
-                    title="Apple “Hide My Email” address. Apple delivers your reply only if the address you send from is registered in the Apple Developer account under Sign in with Apple for Email Communication."
-                  >
-                    Hidden Apple email
-                  </Badge>
-                ) : null}
-                {row.platform ? (
-                  <Badge variant="outline">{PLATFORM_LABELS[row.platform] ?? row.platform}</Badge>
-                ) : null}
-                {row.app_version ? <Badge variant="outline">v{row.app_version}</Badge> : null}
-              </>
-            }
-          />
-        );
-      })}
+      {data.rows.map((row) => (
+        <li key={row.id} className="relative grid gap-2.5 px-6 py-4 hover:bg-muted/50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <UserCell
+              id={row.user_id}
+              name={row.name}
+              email={row.account_email}
+              anonymous={row.is_anonymous}
+            />
+            <span className="text-xs text-muted-foreground">
+              <Time iso={row.last_message_at} timeZone={data.timeZone} now={now} />
+            </span>
+          </div>
+          <Link href={`/support/${row.id}`} className="grid max-w-prose gap-0.5 text-sm">
+            <span className="font-medium underline-offset-4 hover:underline">
+              {ticketTopicLabel(row.topic)}
+            </span>
+            <span className="line-clamp-2 text-muted-foreground">
+              {row.preview_author === 'team' ? 'You: ' : ''}
+              {row.preview}
+            </span>
+          </Link>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <StatusBadge status={row.status} />
+            {row.urgent ? <Badge variant="destructive">Urgent</Badge> : null}
+            <Badge variant="outline">
+              {row.messages} {row.messages === 1 ? 'message' : 'messages'}
+            </Badge>
+            <PlatformBadges platform={row.platform} version={row.app_version} />
+          </div>
+        </li>
+      ))}
     </Inbox>
   );
 }

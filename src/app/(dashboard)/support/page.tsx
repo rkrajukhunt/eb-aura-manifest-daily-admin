@@ -12,10 +12,10 @@ import { SupportView } from './support-view';
 export const metadata: Metadata = { title: 'Support' };
 
 /**
- * Both support inboxes, newest first. Read-only: reply by email.
+ * Both support inboxes, newest first.
  *
- * - **App** — Settings → Support & Connect in the app (the app's database).
- * - **Website** — the /support form on the website (the website's own Supabase
+ * - **App** — support tickets from the app, answered here (the app's database).
+ * - **Website** — the /support form on the website, answered by email (the website's own Supabase
  *   project, read over WEB_DATABASE_URL).
  */
 export default async function SupportPage({

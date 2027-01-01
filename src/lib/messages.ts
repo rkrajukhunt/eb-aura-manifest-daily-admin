@@ -31,6 +31,8 @@ export interface MessageDraft {
   /** A longer text for the popup when both are on. Empty: the popup repeats `body`. */
   popupBody: string;
   target: MessageTarget;
+  /** A “Direct contact” link in the popup, which opens Support in the app. */
+  contact: boolean;
 }
 
 /** What one send goes out as. */
@@ -47,13 +49,15 @@ export function bodyMax({ push }: Pick<MessageDraft, 'push'>): number {
 /** Trimmed, with the longer text only where it is used. */
 export function cleanDraft(
   draft: MessageDraft,
-): Omit<MessageDraft, 'popupBody'> & { popupBody?: string } {
-  const { popupBody, ...rest } = draft;
+): Omit<MessageDraft, 'popupBody' | 'contact'> & { popupBody?: string; contact?: true } {
+  const { popupBody, contact, ...rest } = draft;
   const longer = draft.push && draft.popup ? popupBody.trim() : '';
   return {
     ...rest,
     title: draft.title.trim(),
     body: draft.body.trim(),
+    // Left out when off, so a backend without this option still accepts the message.
+    ...(draft.popup && contact ? { contact: true as const } : {}),
     ...(longer ? { popupBody: longer } : {}),
   };
 }
