@@ -25,6 +25,8 @@ import type { AdminCollection, AdminTrack, UploadType } from './library';
 
 /** Long enough for one 5-user chunk, even with slow RevenueCat lookups. */
 const TIMEOUT_MS = 120_000;
+/** For a quick read: a request lost on the way is asked again instead of waited for. */
+const QUICK_TIMEOUT_MS = 8_000;
 
 export class AdminApiError extends Error {
   readonly status: number;
@@ -66,6 +68,7 @@ async function call<T>(
   method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
+  timeoutMs = TIMEOUT_MS,
 ): Promise<T> {
   const config = adminApiConfig();
   if (!config.ok || !config.value.ADMIN_API_URL || !config.value.ADMIN_API_SECRET) {
@@ -83,7 +86,7 @@ async function call<T>(
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
     // Host only in the log — never the secret or the full request.
@@ -259,7 +262,7 @@ export function syncAds(): Promise<AdsSyncResult> {
 
 /** How many were chosen and how many can receive a push. No ids means everyone. */
 export function messageAudience(userIds?: string[]): Promise<AudienceCount> {
-  return call('POST', 'messages/audience', userIds ? { userIds } : {});
+  return call('POST', 'messages/audience', userIds ? { userIds } : {}, QUICK_TIMEOUT_MS);
 }
 
 /** Saves a message and its recipients. Nothing is sent until `sendNextMessages`. */
