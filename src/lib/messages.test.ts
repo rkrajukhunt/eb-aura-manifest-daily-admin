@@ -4,31 +4,66 @@ import { describe, it } from 'node:test';
 import {
   addProgress,
   audienceSentence,
-  BODY_MAX,
+  channelLabel,
+  cleanDraft,
   draftProblem,
   MESSAGE_TEMPLATES,
+  POPUP_MAX,
+  PUSH_MAX,
   resultSentence,
   TITLE_MAX,
 } from './messages.ts';
 
+const both = { push: true, popup: true };
+const pushOnly = { push: true, popup: false };
+const popupOnly = { push: false, popup: true };
+const draft = { title: 'Hi', body: 'Text', popupBody: '', target: 'home' as const, ...both };
+
 describe('admin messages', () => {
   it('has ready texts that can be sent as they are', () => {
-    for (const { draft } of MESSAGE_TEMPLATES) assert.equal(draftProblem(draft), null);
+    for (const template of MESSAGE_TEMPLATES)
+      assert.equal(draftProblem({ ...draft, ...template.draft }), null);
   });
 
   it('refuses empty and oversized text', () => {
-    const draft = { title: 'Hi', body: 'Text', target: 'home' as const };
     assert.equal(draftProblem(draft), null);
     assert.ok(draftProblem({ ...draft, title: '  ' }));
     assert.ok(draftProblem({ ...draft, body: '' }));
     assert.ok(draftProblem({ ...draft, title: 'x'.repeat(TITLE_MAX + 1) }));
-    assert.ok(draftProblem({ ...draft, body: 'x'.repeat(BODY_MAX + 1) }));
+    assert.ok(draftProblem({ ...draft, body: 'x'.repeat(PUSH_MAX + 1) }));
+    assert.ok(draftProblem({ ...draft, popupBody: 'x'.repeat(POPUP_MAX + 1) }));
+  });
+
+  it('needs a push or a popup, and gives a popup on its own more room', () => {
+    assert.ok(draftProblem({ ...draft, push: false, popup: false }));
+    const long = { ...draft, body: 'x'.repeat(POPUP_MAX) };
+    assert.equal(draftProblem({ ...long, ...popupOnly }), null);
+    assert.ok(draftProblem({ ...long, ...pushOnly }));
+  });
+
+  it('sends the longer popup text only with both', () => {
+    const longer = { ...draft, popupBody: ' The full story ' };
+    assert.equal(cleanDraft(longer).popupBody, 'The full story');
+    assert.ok(!('popupBody' in cleanDraft({ ...longer, ...pushOnly })));
+    assert.ok(!('popupBody' in cleanDraft({ ...longer, ...popupOnly })));
+    assert.ok(!('popupBody' in cleanDraft(draft)));
+  });
+
+  it('names the way it was sent', () => {
+    assert.deepEqual([both, pushOnly, popupOnly].map(channelLabel), [
+      'Push and popup',
+      'Push',
+      'Popup',
+    ]);
   });
 
   it('says who gets the push and who reads it in the app', () => {
-    assert.equal(audienceSentence({ selected: 3, reachable: 3 }), '3 of 3 can get the push.');
-    assert.match(audienceSentence({ selected: 3, reachable: 1 }), /^1 of 3 .* The others see it/);
-    assert.match(audienceSentence({ selected: 3, reachable: 0 }), /^No push: .* They see it/);
+    const some = { selected: 3, reachable: 1 };
+    assert.match(audienceSentence(some, both), /^1 of 3 .* A tap opens the popup/);
+    assert.match(audienceSentence(some, pushOnly), /^1 of 3 .* The others get nothing/);
+    assert.match(audienceSentence(some, popupOnly), /^3 people see the popup .* No push goes out/);
+    assert.match(audienceSentence({ selected: 3, reachable: 0 }, pushOnly), /^Nobody here/);
+    assert.match(audienceSentence({ selected: 0, reachable: 0 }, both), /no longer exist/);
   });
 
   it('adds steps up and keeps the latest number waiting', () => {

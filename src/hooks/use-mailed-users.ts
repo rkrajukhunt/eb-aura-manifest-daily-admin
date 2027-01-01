@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 /**
- * Which users the admin has emailed, ticked by hand on the Users page.
+ * Which users the admin has emailed, marked by hand on the Users page.
  *
  * Saved in this browser only (localStorage): no database or backend change, so
  * the dashboard stays read-only. Ticks do not follow you to another browser or
