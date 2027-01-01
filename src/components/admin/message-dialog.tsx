@@ -111,7 +111,7 @@ function MessageDialog({ audience, onClose }: { audience: DialogAudience; onClos
     queryKey: ['message-audience', ids],
     queryFn: () => unwrap(audienceAction(ids)),
     staleTime: 0,
-    retry: false,
+    retry: 2,
   });
   const accounts = useQuery({
     queryKey: ['message-test-accounts'],
