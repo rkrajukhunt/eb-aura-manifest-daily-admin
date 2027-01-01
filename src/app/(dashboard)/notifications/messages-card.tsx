@@ -15,11 +15,14 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useSendMessage } from '@/hooks/use-send-message';
 import { formatNumber } from '@/lib/format';
-import { resultSentence } from '@/lib/messages';
+import { channelLabel, resultSentence } from '@/lib/messages';
 import type { AdminMessageRow } from '@/lib/queries';
 import { messagesQuery } from '@/queries/messages';
 
 const num = { className: 'text-right tabular-nums' };
+
+/** A popup on its own has no push results. */
+const pushCount = (row: AdminMessageRow, count: number) => (row.push ? formatNumber(count) : '–');
 
 /** Messages written here, with their results and Resume for one that stopped. */
 export function MessagesCard() {
@@ -46,6 +49,11 @@ export function MessagesCard() {
         <span className="grid max-w-md leading-tight whitespace-normal">
           <span className="font-medium">{m.title}</span>
           <span className="text-xs text-muted-foreground">{m.body}</span>
+          {m.popupBody ? (
+            <span className="mt-1 text-xs whitespace-pre-wrap text-muted-foreground">
+              Popup: {m.popupBody}
+            </span>
+          ) : null}
         </span>
       ),
       meta: { className: 'min-w-64' },
@@ -61,17 +69,28 @@ export function MessagesCard() {
         ),
       meta: { className: 'whitespace-nowrap' },
     },
-    { id: 'sent', header: 'Sent', cell: ({ row }) => formatNumber(row.original.sent), meta: num },
+    {
+      id: 'channel',
+      header: 'As',
+      cell: ({ row }) => channelLabel(row.original),
+      meta: { className: 'whitespace-nowrap' },
+    },
+    {
+      id: 'sent',
+      header: 'Push sent',
+      cell: ({ row: { original: m } }) => pushCount(m, m.sent),
+      meta: num,
+    },
     {
       id: 'unreachable',
       header: 'No push',
-      cell: ({ row }) => formatNumber(row.original.unreachable),
+      cell: ({ row: { original: m } }) => pushCount(m, m.unreachable),
       meta: num,
     },
     {
       id: 'failed',
       header: 'Failed',
-      cell: ({ row }) => formatNumber(row.original.failed),
+      cell: ({ row: { original: m } }) => pushCount(m, m.failed),
       meta: num,
     },
     {
@@ -81,7 +100,10 @@ export function MessagesCard() {
         <span className="grid leading-tight">
           {formatNumber(m.read)}
           <span className="text-xs text-muted-foreground">
-            {formatNumber(m.opened)} tapped, {formatNumber(m.seen)} in app
+            {[
+              ...(m.push ? [`${formatNumber(m.opened)} tapped`] : []),
+              ...(m.popup ? [`${formatNumber(m.seen)} saw the popup`] : []),
+            ].join(', ')}
           </span>
         </span>
       ),
@@ -122,7 +144,7 @@ export function MessagesCard() {
   return (
     <SectionCard
       title="Messages you sent"
-      description="Newest 30. Sent means the push service accepted it, not that the phone showed it. Read counts only app versions with in-app messages."
+      description="Newest 30. Push sent means the push service accepted it, not that the phone showed it. Read counts only app versions with popups."
       flush
     >
       {query.isPending ? (

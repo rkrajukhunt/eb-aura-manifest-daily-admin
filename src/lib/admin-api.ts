@@ -9,7 +9,7 @@ import type {
   PurgeMode,
   PurgeOptions,
 } from './test-users';
-import type { AudienceCount, MessageAudience, MessageDraft, SendProgress } from './messages';
+import type { AudienceCount, cleanDraft, MessageAudience, SendProgress } from './messages';
 import type { AdminBed } from './music';
 import type { RefundQuotes } from './refunds';
 import type { AdminVoice, InworldLibraryVoice, Vendor, VendorStatus } from './voices';
@@ -264,7 +264,7 @@ export function messageAudience(userIds?: string[]): Promise<AudienceCount> {
 
 /** Saves a message and its recipients. Nothing is sent until `sendNextMessages`. */
 export function createMessage(
-  input: MessageDraft & {
+  input: ReturnType<typeof cleanDraft> & {
     id: string;
     audience: MessageAudience;
     userIds?: string[];

@@ -4,6 +4,7 @@ import { AdminApiError, createMessage, messageAudience, sendNextMessages } from 
 import { requireAdmin } from '@/lib/auth';
 import { invalidateQueryCache } from '@/lib/cache';
 import {
+  cleanDraft,
   draftProblem,
   MAX_MESSAGE_USERS,
   type AudienceCount,
@@ -98,6 +99,9 @@ export async function createMessageAction(input: {
   const draft: MessageDraft = {
     title: String(input.draft?.title ?? '').trim(),
     body: String(input.draft?.body ?? '').trim(),
+    push: input.draft?.push === true,
+    popup: input.draft?.popup === true,
+    popupBody: String(input.draft?.popupBody ?? ''),
     target: input.draft?.target,
   };
   const problem = draftProblem(draft);
@@ -109,7 +113,7 @@ export async function createMessageAction(input: {
 
   try {
     const { id } = await createMessage({
-      ...draft,
+      ...cleanDraft(draft),
       id: input.id,
       audience: input.audience,
       actor: admin.identity.slice(0, 100),

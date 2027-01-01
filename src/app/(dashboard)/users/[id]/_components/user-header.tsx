@@ -63,7 +63,7 @@ export function UserHeader({
           )}
           {anonymous ? <Badge variant="outline">Legacy anonymous</Badge> : null}
           <SendMessageButton
-            label="Send notification"
+            label="Send message"
             audience={{ kind: 'users', ids: [id], label: displayName }}
           />
         </div>

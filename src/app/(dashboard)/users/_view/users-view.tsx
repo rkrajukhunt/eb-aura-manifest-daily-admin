@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import type { ColumnDef, RowSelectionState, SortingState, Updater } from '@tanstack/react-table';
-import { Mail, X } from 'lucide-react';
+import { Mail, MailCheck, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -39,6 +39,7 @@ import { PLAN_LABELS, PLAN_STATUSES } from '@/lib/plan';
 import { USER_SOURCE_LABELS, USER_SOURCES, userSource } from '@/lib/user-source';
 import type { UserList } from '@/lib/queries';
 import { MAX_MESSAGE_USERS } from '@/lib/messages';
+import { cn } from '@/lib/utils';
 import { usersQuery } from '@/queries/users';
 
 import { matchingUserIdsAction } from '../../notifications/actions';
@@ -358,7 +359,7 @@ function SelectionBar({
           </span>
         ) : (
           <SendMessageButton
-            label="Send notification"
+            label="Send message"
             audience={{
               kind: 'users',
               ids,
@@ -371,21 +372,33 @@ function SelectionBar({
   );
 }
 
-/** Tick once you've emailed her; remembered in this browser (use-mailed-users.ts). */
+/**
+ * An envelope to click once you've emailed her; remembered in this browser
+ * (use-mailed-users.ts). An icon, not a tick box: the row's only tick box
+ * chooses who gets a notification.
+ */
 function MailedCell({ userId, who, timeZone }: { userId: string; who: string; timeZone: string }) {
   const { mailed, setMailed } = useMailedUsers();
   const at = mailed[userId] ?? null;
+  const Icon = at ? MailCheck : Mail;
   return (
-    <Checkbox
-      checked={Boolean(at)}
-      onCheckedChange={(value) => setMailed(userId, value === true)}
-      aria-label={`Mailed ${who}`}
-      // Small box; the ::after keeps the clickable area comfortable.
-      className="relative size-3 rounded-[3px] after:absolute after:-inset-2 [&_svg]:size-2.5"
+    <button
+      type="button"
+      aria-pressed={Boolean(at)}
+      aria-label={`Emailed ${who}`}
       title={
-        at ? `Mailed on ${formatDate(at, timeZone)} · click to untick` : 'Tick when you have mailed'
+        at
+          ? `You emailed them on ${formatDate(at, timeZone)}. Click to undo.`
+          : 'Click to mark as emailed. This sends nothing.'
       }
-    />
+      onClick={() => setMailed(userId, !at)}
+      className={cn(
+        'relative flex cursor-pointer rounded-sm outline-none after:absolute after:-inset-2 focus-visible:ring-2 focus-visible:ring-ring',
+        at ? 'text-foreground' : 'text-muted-foreground/40 hover:text-foreground',
+      )}
+    >
+      <Icon className="size-4" aria-hidden />
+    </button>
   );
 }
 
@@ -456,8 +469,8 @@ function columns(list: UserList): ColumnDef<Row>[] {
     {
       id: 'mailed',
       header: () => (
-        <span title="Mailed">
-          <Mail className="size-3.5" aria-label="Mailed" />
+        <span title="Emailed">
+          <Mail className="size-3.5" aria-label="Emailed" />
         </span>
       ),
       enableSorting: false,

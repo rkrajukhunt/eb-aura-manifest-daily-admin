@@ -4492,6 +4492,10 @@ export interface AdminMessageRow {
   audience: MessageAudience;
   title: string;
   body: string;
+  push: boolean;
+  popup: boolean;
+  /** The longer popup text, when it has one. */
+  popupBody: string | null;
   selected: number;
   sent: number;
   failed: number;
@@ -4516,7 +4520,8 @@ export async function getAdminMessages(): Promise<AdminMessages | null> {
     readOnly(async (query, { timeZone }) => {
       if (!(await tableExists(query, 'public.admin_messages'))) return null;
       const rows = await query<AdminMessageRow>(
-        `select m.id, m.actor, m.audience, m.title, m.body, m.selected_count as selected,
+        `select m.id, m.actor, m.audience, m.title, m.body, m.push, m.popup,
+                m.popup_body as "popupBody", m.selected_count as selected,
                 r.sent, r.failed, r.unreachable, r.waiting, r.opened, r.seen, r.read,
                 m.created_at as "createdAt"
            from (select * from public.admin_messages order by created_at desc, id limit 30) m
@@ -4544,21 +4549,23 @@ export async function getAdminMessages(): Promise<AdminMessages | null> {
 export interface TestAccount {
   id: string;
   label: string;
+  /** False: only a popup can reach it. */
+  pushable: boolean;
 }
 
-/** Team accounts that can receive a push, for the test send. */
+/** Team accounts for the test send. */
 export async function getTestAccounts(): Promise<TestAccount[]> {
   return readOnly((query) =>
     query<TestAccount>(
       `select u.id, coalesce(nullif(btrim(p.name), ''), 'No name') || ' · '
-              || coalesce(u.email::text, left(u.id::text, 8)) as label
+              || coalesce(u.email::text, left(u.id::text, 8)) as label,
+              exists (select 1 from public.notification_tokens t
+                       where t.user_id = u.id and t.active) as pushable
          from public.internal_accounts ia
          join auth.users u on u.id = ia.user_id
          left join public.profiles p on p.user_id = u.id
-        where exists (select 1 from public.notification_tokens t
-                       where t.user_id = u.id and t.active)
-        order by 2
-        limit 100`,
+        order by pushable desc, label
+        limit 200`,
     ),
   );
 }
