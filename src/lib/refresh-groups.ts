@@ -30,6 +30,7 @@ export const REFRESH_GROUPS = {
   costs: ['costs'],
   profit: ['profit'],
   notifications: ['notifications'],
+  messages: ['messages'],
   'ai-usage': ['ai-usage', 'tts-usage'],
   support: ['support', 'web-support'],
   ads: ['ads'],

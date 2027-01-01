@@ -45,6 +45,7 @@ import {
 } from './struggles';
 import { FUNNEL_RANGE_DAYS, type FunnelRange } from './funnel';
 import { screenRank } from './onboarding';
+import type { MessageAudience } from './messages';
 import { NOTIF_RANGE_DAYS, type NotificationParams } from './notifications';
 import {
   SEGMENT_ORDER_SQL,
@@ -613,57 +614,64 @@ const ACTIVE_SQL: Record<Exclude<UserListParams['active'], 'all'>, string> = {
   dormant: `(r.last_active_at is null or r.last_active_at < now() - interval '30 days')`,
 };
 
+/** The Users filters as SQL: conditions over `user_rows r`, and their values. */
+function userListFilter(params: UserListParams) {
+  const values: unknown[] = [];
+  const bind = (value: unknown) => {
+    values.push(value);
+    return `$${values.length}`;
+  };
+
+  // Push active-window lower bound down into every activity source when
+  // filtering to a recent window (+1h buffer prevents boundary clock-skew misses).
+  let sinceParam: number | undefined;
+  if (params.active === '24h' || params.active === '7d' || params.active === '30d') {
+    values.push(hoursAgo(WINDOW_HOURS[params.active] + 1));
+    sinceParam = values.length;
+  }
+
+  const conditions: string[] = [];
+  if (params.q) {
+    const pattern = bind(likePattern(params.q));
+    const idMatch = isUuid(params.q) ? ` or r.id = ${bind(params.q)}::uuid` : '';
+    conditions.push(
+      `(r.email ilike ${pattern} escape '\\' or r.name ilike ${pattern} escape '\\'${idMatch})`,
+    );
+  }
+  if (params.active !== 'all') conditions.push(ACTIVE_SQL[params.active]);
+  if (params.plan !== 'all') conditions.push(`r.plan = ${bind(params.plan)}`);
+  if (params.onboarding === 'complete') conditions.push('r.onboarding_completed_at is not null');
+  if (params.onboarding === 'incomplete') conditions.push('r.onboarding_completed_at is null');
+  if (params.platform === 'none') conditions.push('r.device_platform is null');
+  else if (params.platform !== 'all')
+    conditions.push(`r.device_platform = ${bind(params.platform)}`);
+  if (params.from === 'none') conditions.push('r.user_source is null');
+  else if (params.from !== 'all') conditions.push(`r.user_source = ${bind(params.from)}`);
+  if (params.country === 'none')
+    conditions.push(
+      `(r.install_timezone is null or not (r.install_timezone = any(${bind(Object.keys(TIMEZONE_COUNTRY))}::text[])))`,
+    );
+  else if (params.country !== 'all')
+    conditions.push(
+      `r.install_timezone = any(${bind(timezonesForCountry(params.country))}::text[])`,
+    );
+  if (params.appBelow) {
+    const below = bind(params.appBelow);
+    conditions.push(
+      `(r.app_version is not null and ${versionArraySql('r.app_version')} < ${versionArraySql(`${below}::text`)})`,
+    );
+  }
+
+  const cte = lastEventCte(sinceParam === undefined ? undefined : { sinceParam });
+  const where = conditions.length ? `where ${conditions.join(' and ')}` : '';
+  return { values, bind, cte, where };
+}
+
 export async function listUsers(params: UserListParams): Promise<UserList> {
   return cachedQuery(`users:${JSON.stringify(params)}`, () => {
-    const values: unknown[] = [];
-    const bind = (value: unknown) => {
-      values.push(value);
-      return `$${values.length}`;
-    };
-
-    // Push active-window lower bound down into every activity source when
-    // filtering to a recent window (+1h buffer prevents boundary clock-skew misses).
-    let sinceParam: number | undefined;
-    if (params.active === '24h' || params.active === '7d' || params.active === '30d') {
-      values.push(hoursAgo(WINDOW_HOURS[params.active] + 1));
-      sinceParam = values.length;
-    }
-
-    const conditions: string[] = [];
-    if (params.q) {
-      const pattern = bind(likePattern(params.q));
-      const idMatch = isUuid(params.q) ? ` or r.id = ${bind(params.q)}::uuid` : '';
-      conditions.push(
-        `(r.email ilike ${pattern} escape '\\' or r.name ilike ${pattern} escape '\\'${idMatch})`,
-      );
-    }
-    if (params.active !== 'all') conditions.push(ACTIVE_SQL[params.active]);
-    if (params.plan !== 'all') conditions.push(`r.plan = ${bind(params.plan)}`);
-    if (params.onboarding === 'complete') conditions.push('r.onboarding_completed_at is not null');
-    if (params.onboarding === 'incomplete') conditions.push('r.onboarding_completed_at is null');
-    if (params.platform === 'none') conditions.push('r.device_platform is null');
-    else if (params.platform !== 'all')
-      conditions.push(`r.device_platform = ${bind(params.platform)}`);
-    if (params.from === 'none') conditions.push('r.user_source is null');
-    else if (params.from !== 'all') conditions.push(`r.user_source = ${bind(params.from)}`);
-    if (params.country === 'none')
-      conditions.push(
-        `(r.install_timezone is null or not (r.install_timezone = any(${bind(Object.keys(TIMEZONE_COUNTRY))}::text[])))`,
-      );
-    else if (params.country !== 'all')
-      conditions.push(
-        `r.install_timezone = any(${bind(timezonesForCountry(params.country))}::text[])`,
-      );
-    if (params.appBelow) {
-      const below = bind(params.appBelow);
-      conditions.push(
-        `(r.app_version is not null and ${versionArraySql('r.app_version')} < ${versionArraySql(`${below}::text`)})`,
-      );
-    }
-
+    const { values, bind, cte, where } = userListFilter(params);
     const limit = bind(PAGE_SIZE);
     const offset = bind((params.page - 1) * PAGE_SIZE);
-    const cte = lastEventCte(sinceParam === undefined ? undefined : { sinceParam });
 
     return readOnly(async (query, { timeZone }) => {
       const [withDevices, withAttribution] = await Promise.all([
@@ -675,7 +683,7 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
         `with ${cte}, ${userRows}
        select r.*, count(*) over ()::int as total
        from user_rows r
-       ${conditions.length ? `where ${conditions.join(' and ')}` : ''}
+       ${where}
        order by ${SORT_SQL[params.sort]}
        limit ${limit} offset ${offset}`,
         values,
@@ -686,7 +694,7 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
         const [count] = await query<{ total: number }>(
           `with ${cte}, ${userRows}
          select count(*)::int as total from user_rows r
-         ${conditions.length ? `where ${conditions.join(' and ')}` : ''}`,
+         ${where}`,
           values.slice(0, -2),
         );
         total = count?.total ?? 0;
@@ -700,6 +708,24 @@ export async function listUsers(params: UserListParams): Promise<UserList> {
         rows: rows.map(({ total: _total, ...row }) => row),
       };
     });
+  });
+}
+
+/** Everyone the filters match, up to `max` ids (the page number is ignored). */
+export async function listUserIds(params: UserListParams, max: number): Promise<string[]> {
+  const { values, bind, cte, where } = userListFilter(params);
+  const limit = bind(max);
+  return readOnly(async (query) => {
+    const [withDevices, withAttribution] = await Promise.all([
+      tableExists(query, 'public.app_installs'),
+      tableExists(query, 'public.user_attribution'),
+    ]);
+    const rows = await query<{ id: string }>(
+      `with ${cte}, ${userRowsCte(withDevices, withAttribution)}
+       select r.id from user_rows r ${where} order by r.id limit ${limit}`,
+      values,
+    );
+    return rows.map((row) => row.id);
   });
 }
 
@@ -4453,5 +4479,78 @@ export async function getRazorpayFailures(): Promise<RazorpayFailuresResult> {
       );
       return { generatedAt, timeZone, available: true, rows };
     }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Push messages written in the admin panel
+// ---------------------------------------------------------------------------
+
+export interface AdminMessageRow {
+  id: string;
+  actor: string;
+  audience: MessageAudience;
+  title: string;
+  body: string;
+  selected: number;
+  sent: number;
+  failed: number;
+  unreachable: number;
+  waiting: number;
+  createdAt: string;
+}
+
+export interface AdminMessages {
+  rows: AdminMessageRow[];
+  timeZone: string;
+  generatedAt: string;
+}
+
+/** The newest messages with their results. Null until the backend's migration has run. */
+export async function getAdminMessages(): Promise<AdminMessages | null> {
+  return cachedQuery('messages', () =>
+    readOnly(async (query, { timeZone }) => {
+      if (!(await tableExists(query, 'public.admin_messages'))) return null;
+      const rows = await query<AdminMessageRow>(
+        `select m.id, m.actor, m.audience, m.title, m.body, m.selected_count as selected,
+                r.sent, r.failed, r.unreachable, r.waiting, m.created_at as "createdAt"
+           from (select * from public.admin_messages order by created_at desc, id limit 30) m
+          cross join lateral (
+            select count(*) filter (where status = 'sent')::int as sent,
+                   count(*) filter (where status = 'failed')::int as failed,
+                   count(*) filter (where status = 'unreachable')::int as unreachable,
+                   count(*) filter (where status in ('pending', 'sending'))::int as waiting
+              from public.admin_message_recipients where message_id = m.id
+          ) r
+          order by m.created_at desc, m.id`,
+      );
+      return {
+        rows: rows.map((row) => ({ ...row, createdAt: toIso(row.createdAt) })),
+        timeZone,
+        generatedAt: new Date().toISOString(),
+      };
+    }),
+  );
+}
+
+export interface TestAccount {
+  id: string;
+  label: string;
+}
+
+/** Team accounts that can receive a push, for the test send. */
+export async function getTestAccounts(): Promise<TestAccount[]> {
+  return readOnly((query) =>
+    query<TestAccount>(
+      `select u.id, coalesce(nullif(btrim(p.name), ''), 'No name') || ' · '
+              || coalesce(u.email::text, left(u.id::text, 8)) as label
+         from public.internal_accounts ia
+         join auth.users u on u.id = ia.user_id
+         left join public.profiles p on p.user_id = u.id
+        where exists (select 1 from public.notification_tokens t
+                       where t.user_id = u.id and t.active)
+        order by 2
+        limit 100`,
+    ),
   );
 }

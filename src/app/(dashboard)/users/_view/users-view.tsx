@@ -1,12 +1,14 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import type { ColumnDef, SortingState, Updater } from '@tanstack/react-table';
+import type { ColumnDef, RowSelectionState, SortingState, Updater } from '@tanstack/react-table';
 import { Mail, X } from 'lucide-react';
 import { useState } from 'react';
+import { toast } from 'sonner';
 
 import { ActionLabel, PlanBadge, Time, UserCell } from '@/components/admin/display';
 import { FilterBar, FilterSelect, QuickFilters, SearchInput } from '@/components/admin/filters';
+import { SendMessageButton } from '@/components/admin/message-dialog';
 import { PageBody, PageHeader } from '@/components/admin/page-header';
 import { QueryError } from '@/components/admin/query-error';
 import { DataTableColumnHeader } from '@/components/data-table/column-header';
@@ -36,7 +38,10 @@ import {
 import { PLAN_LABELS, PLAN_STATUSES } from '@/lib/plan';
 import { USER_SOURCE_LABELS, USER_SOURCES, userSource } from '@/lib/user-source';
 import type { UserList } from '@/lib/queries';
+import { MAX_MESSAGE_USERS } from '@/lib/messages';
 import { usersQuery } from '@/queries/users';
+
+import { matchingUserIdsAction } from '../../notifications/actions';
 
 const KEYS = [
   'q',
@@ -131,6 +136,8 @@ export function UsersView() {
   const query = useQuery(usersQuery(params));
   const list = query.data;
   const filtered = isFiltered(params);
+  // Ticked people, kept while paging and filtering.
+  const [selection, setSelection] = useState<RowSelectionState>({});
 
   const sorting: SortingState = [SORT_COLUMN[params.sort]];
   const onSortingChange = (updater: Updater<SortingState>) => {
@@ -254,12 +261,25 @@ export function UsersView() {
       </div>
 
       {list ? (
+        <SelectionBar
+          selection={selection}
+          setSelection={setSelection}
+          params={params}
+          total={list.total}
+          filtered={filtered}
+        />
+      ) : null}
+
+      {list ? (
         <div className="grid gap-3" aria-busy={query.isFetching}>
           <DataTable
             columns={columns(list)}
             data={list.rows}
             getRowId={(row) => row.id}
             manualSorting
+            enableRowSelection
+            rowSelection={selection}
+            onRowSelectionChange={setSelection}
             sorting={sorting}
             onSortingChange={onSortingChange}
             caption="Users"
@@ -282,6 +302,72 @@ export function UsersView() {
         </Card>
       )}
     </PageBody>
+  );
+}
+
+/** Who is ticked, and what can be done with them. */
+function SelectionBar({
+  selection,
+  setSelection,
+  params,
+  total,
+  filtered,
+}: {
+  selection: RowSelectionState;
+  setSelection: (next: RowSelectionState) => void;
+  params: UserListParams;
+  total: number;
+  filtered: boolean;
+}) {
+  const [loading, setLoading] = useState(false);
+  const ids = Object.keys(selection).filter((id) => selection[id]);
+  if (ids.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">Tick people to send them a notification.</p>
+    );
+  }
+
+  const selectAll = async () => {
+    setLoading(true);
+    try {
+      const result = await matchingUserIdsAction(params);
+      if (result.ok) setSelection(Object.fromEntries(result.value.map((id) => [id, true])));
+      else toast.error(result.message);
+    } catch {
+      toast.error('The request didn’t reach the server. Try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/50 px-3 py-2 text-sm">
+      <span className="font-medium" role="status">
+        {formatNumber(ids.length)} selected
+      </span>
+      <Button variant="ghost" size="sm" disabled={loading} onClick={() => void selectAll()}>
+        {loading ? 'Selecting…' : `Select all ${formatNumber(total)}${filtered ? ' matching' : ''}`}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={() => setSelection({})}>
+        Clear
+      </Button>
+      <div className="ml-auto">
+        {ids.length > MAX_MESSAGE_USERS ? (
+          <span className="text-muted-foreground">
+            Select up to {formatNumber(MAX_MESSAGE_USERS)} people.
+          </span>
+        ) : (
+          <SendMessageButton
+            label="Send notification"
+            audience={{
+              kind: 'users',
+              ids,
+              label: `${formatNumber(ids.length)} selected ${ids.length === 1 ? 'person' : 'people'}`,
+            }}
+          />
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -342,6 +428,31 @@ function AppBelowInput({
 function columns(list: UserList): ColumnDef<Row>[] {
   const now = Date.parse(list.generatedAt);
   return [
+    {
+      id: 'select',
+      enableSorting: false,
+      header: ({ table }) => (
+        <Checkbox
+          aria-label="Select everyone on this page"
+          checked={
+            table.getIsAllRowsSelected()
+              ? true
+              : table.getRowModel().rows.some((row) => row.getIsSelected())
+                ? 'indeterminate'
+                : false
+          }
+          onCheckedChange={(value) => table.toggleAllRowsSelected(value === true)}
+        />
+      ),
+      cell: ({ row }) => (
+        <Checkbox
+          aria-label={`Select ${row.original.name?.trim() || row.original.email || 'this user'}`}
+          checked={row.getIsSelected()}
+          onCheckedChange={(value) => row.toggleSelected(value === true)}
+        />
+      ),
+      meta: { className: 'w-8' },
+    },
     {
       id: 'mailed',
       header: () => (

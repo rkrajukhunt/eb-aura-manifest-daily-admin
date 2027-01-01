@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { Avatar } from '@/components/admin/avatar';
 import { CopyButton } from '@/components/admin/copy-button';
 import { PlanBadge } from '@/components/admin/display';
+import { SendMessageButton } from '@/components/admin/message-dialog';
 import { Badge } from '@/components/ui/badge';
 import type { PlanStatus } from '@/lib/plan';
 import { cn } from '@/lib/utils';
@@ -61,6 +62,10 @@ export function UserHeader({
             <Badge variant="outline">Onboarding in progress</Badge>
           )}
           {anonymous ? <Badge variant="outline">Legacy anonymous</Badge> : null}
+          <SendMessageButton
+            label="Send notification"
+            audience={{ kind: 'users', ids: [id], label: displayName }}
+          />
         </div>
       </div>
       <UserTabs id={id} active={active} />

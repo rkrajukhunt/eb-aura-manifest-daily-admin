@@ -16,6 +16,7 @@ const APIS = [
   'struggles',
   'costs',
   'notifications',
+  'messages',
   'ai-usage',
   'support',
   'ads',
