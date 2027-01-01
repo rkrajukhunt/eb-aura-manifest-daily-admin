@@ -59,6 +59,7 @@ const EMPTY: MessageDraft = {
   popup: true,
   popupBody: '',
   target: 'home',
+  contact: true,
 };
 
 const CHANNELS = [
@@ -310,6 +311,23 @@ function MessageDialog({ audience, onClose }: { audience: DialogAudience; onClos
           ) : null}
         </div>
 
+        {popup ? (
+          <label className="flex cursor-pointer items-start gap-2 text-sm">
+            <Checkbox
+              className="mt-0.5"
+              checked={draft.contact}
+              disabled={busy !== null}
+              onCheckedChange={(checked) => edit({ contact: checked === true })}
+            />
+            <span className="grid gap-0.5">
+              <span className="font-medium">Show “Direct contact”</span>
+              <span className="text-xs text-muted-foreground">
+                Opens Support in the app, where they can write to you. Answer on the Support page.
+              </span>
+            </span>
+          </label>
+        ) : null}
+
         <div className="grid gap-2">
           <span className="text-sm font-medium">Preview</span>
           {push ? (
@@ -329,6 +347,7 @@ function MessageDialog({ audience, onClose }: { audience: DialogAudience; onClos
               <p className="break-words whitespace-pre-wrap">
                 {(both && draft.popupBody.trim()) || draft.body.trim() || 'Message'}
               </p>
+              {draft.contact ? <span className="font-medium underline">Direct contact</span> : null}
             </div>
           ) : null}
         </div>

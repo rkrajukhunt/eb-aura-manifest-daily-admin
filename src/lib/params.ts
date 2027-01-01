@@ -2,6 +2,7 @@ import { isActionKey, type ActionKey } from './activity.ts';
 import { normalizeVersion, PLATFORM_FILTERS, type PlatformFilter } from './devices.ts';
 import { parseCountryFilter, type CountryFilter } from './location.ts';
 import { PLAN_STATUSES, type PlanStatus } from './plan.ts';
+import { isTicketStatus, type TicketStatus } from './support.ts';
 import { USER_SOURCE_FILTERS, type UserSourceFilter } from './user-source.ts';
 
 /**
@@ -194,16 +195,22 @@ export function parseFeedParams(raw: RawSearchParams): FeedParams {
 /** Which inbox: the app's Support & Connect form, or the website's /support form. */
 export type SupportSource = 'app' | 'web';
 
+export type TicketFilter = TicketStatus | 'all';
+
 export interface SupportParams {
   source: SupportSource;
+  /** App tickets only. */
+  status: TicketFilter;
   /** Free-text search over the message, the reply email and the account email (or name). */
   q: string;
   page: number;
 }
 
 export function parseSupportParams(raw: RawSearchParams): SupportParams {
+  const status = first(raw.status);
   return {
     source: first(raw.source) === 'web' ? 'web' : 'app',
+    status: status === 'all' || isTicketStatus(status) ? status : 'open',
     q: (first(raw.q) ?? '').trim().slice(0, 200),
     page: pageNumber(first(raw.page)),
   };

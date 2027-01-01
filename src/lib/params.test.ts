@@ -122,6 +122,15 @@ describe('parseSupportParams', () => {
   });
 });
 
+describe('parseSupportParams status', () => {
+  it('starts with the tickets waiting for an answer and refuses unknown ones', () => {
+    assert.equal(parseSupportParams({}).status, 'open');
+    assert.equal(parseSupportParams({ status: 'answered' }).status, 'answered');
+    assert.equal(parseSupportParams({ status: 'all' }).status, 'all');
+    assert.equal(parseSupportParams({ status: 'evil' }).status, 'open');
+  });
+});
+
 describe('likePattern', () => {
   it('escapes LIKE wildcards so they match literally', () => {
     assert.equal(likePattern('asha'), '%asha%');

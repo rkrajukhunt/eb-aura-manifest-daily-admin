@@ -24,7 +24,7 @@ import {
   getUserSources,
   getInstallCountries,
   getOverview,
-  getSupportMessages,
+  getSupportTickets,
   getWebSupportMessages,
   getUser,
   getUserAiUsage,
@@ -96,7 +96,7 @@ export type AiUsagePageData = Awaited<ReturnType<typeof loadAiUsage>>;
 export async function loadSupport(params: SupportParams) {
   return params.source === 'web'
     ? { source: 'web' as const, web: await getWebSupportMessages(params) }
-    : { source: 'app' as const, app: await getSupportMessages(params) };
+    : { source: 'app' as const, app: await getSupportTickets(params) };
 }
 export type SupportPageData = Awaited<ReturnType<typeof loadSupport>>;
 

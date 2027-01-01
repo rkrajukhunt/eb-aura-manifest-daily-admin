@@ -17,7 +17,14 @@ import {
 const both = { push: true, popup: true };
 const pushOnly = { push: true, popup: false };
 const popupOnly = { push: false, popup: true };
-const draft = { title: 'Hi', body: 'Text', popupBody: '', target: 'home' as const, ...both };
+const draft = {
+  title: 'Hi',
+  body: 'Text',
+  popupBody: '',
+  target: 'home' as const,
+  contact: false,
+  ...both,
+};
 
 describe('admin messages', () => {
   it('has ready texts that can be sent as they are', () => {
@@ -47,6 +54,11 @@ describe('admin messages', () => {
     assert.ok(!('popupBody' in cleanDraft({ ...longer, ...pushOnly })));
     assert.ok(!('popupBody' in cleanDraft({ ...longer, ...popupOnly })));
     assert.ok(!('popupBody' in cleanDraft(draft)));
+  });
+
+  it('keeps “Direct contact” only when there is a popup to show it', () => {
+    assert.equal(cleanDraft({ ...draft, contact: true }).contact, true);
+    assert.equal(cleanDraft({ ...draft, contact: true, ...pushOnly }).contact, undefined);
   });
 
   it('names the way it was sent', () => {

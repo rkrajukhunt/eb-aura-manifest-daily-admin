@@ -103,6 +103,7 @@ export async function createMessageAction(input: {
     popup: input.draft?.popup === true,
     popupBody: String(input.draft?.popupBody ?? ''),
     target: input.draft?.target,
+    contact: input.draft?.contact === true,
   };
   const problem = draftProblem(draft);
   if (problem) return { ok: false, message: problem };
