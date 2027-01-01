@@ -4497,6 +4497,10 @@ export interface AdminMessageRow {
   failed: number;
   unreachable: number;
   waiting: number;
+  /** Tapped the push, saw it in the app, and either of the two. */
+  opened: number;
+  seen: number;
+  read: number;
   createdAt: string;
 }
 
@@ -4513,13 +4517,17 @@ export async function getAdminMessages(): Promise<AdminMessages | null> {
       if (!(await tableExists(query, 'public.admin_messages'))) return null;
       const rows = await query<AdminMessageRow>(
         `select m.id, m.actor, m.audience, m.title, m.body, m.selected_count as selected,
-                r.sent, r.failed, r.unreachable, r.waiting, m.created_at as "createdAt"
+                r.sent, r.failed, r.unreachable, r.waiting, r.opened, r.seen, r.read,
+                m.created_at as "createdAt"
            from (select * from public.admin_messages order by created_at desc, id limit 30) m
           cross join lateral (
             select count(*) filter (where status = 'sent')::int as sent,
                    count(*) filter (where status = 'failed')::int as failed,
                    count(*) filter (where status = 'unreachable')::int as unreachable,
-                   count(*) filter (where status in ('pending', 'sending'))::int as waiting
+                   count(*) filter (where status in ('pending', 'sending'))::int as waiting,
+                   count(opened_at)::int as opened,
+                   count(seen_at)::int as seen,
+                   count(coalesce(opened_at, seen_at))::int as read
               from public.admin_message_recipients where message_id = m.id
           ) r
           order by m.created_at desc, m.id`,

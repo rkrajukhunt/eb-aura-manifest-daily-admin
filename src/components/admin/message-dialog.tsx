@@ -34,6 +34,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useSendMessage } from '@/hooks/use-send-message';
 import { formatNumber } from '@/lib/format';
 import {
+  audienceSentence,
   BODY_MAX,
   CONFIRM_WORD,
   draftProblem,
@@ -106,9 +107,9 @@ function MessageDialog({ audience, onClose }: { audience: DialogAudience; onClos
   };
 
   const problem = draftProblem(draft);
-  const reachable = count.data?.reachable ?? 0;
+  const selected = count.data?.selected ?? 0;
   const canSend =
-    !busy && !problem && reachable > 0 && (!everyone || confirm.trim() === CONFIRM_WORD);
+    !busy && !problem && selected > 0 && (!everyone || confirm.trim() === CONFIRM_WORD);
 
   const send = async (kind: 'test' | 'send') => {
     const test = kind === 'test';
@@ -129,8 +130,10 @@ function MessageDialog({ audience, onClose }: { audience: DialogAudience; onClos
       const outcome = await run(saved.value, test ? 1 : (count.data?.selected ?? 0));
       const result = resultSentence(outcome.totals);
       if (outcome.problem) toast.error(outcome.problem, { description: result });
+      else if (outcome.totals.sent === 0 && test)
+        toast.error('The push did not arrive.', { description: result });
       else if (outcome.totals.sent === 0)
-        toast.error('Nobody received it.', { description: result });
+        toast.success('Saved for the app. No push went out.', { description: result });
       else toast.success(test ? 'Test sent.' : 'Message sent.', { description: result });
       if (!test) onClose();
     } catch {
@@ -141,7 +144,6 @@ function MessageDialog({ audience, onClose }: { audience: DialogAudience; onClos
   };
 
   const sending = busy === 'send' && totals;
-  const selected = count.data?.selected ?? 0;
 
   return (
     <Dialog open onOpenChange={(open) => (!open && !busy ? onClose() : undefined)}>
@@ -161,9 +163,7 @@ function MessageDialog({ audience, onClose }: { audience: DialogAudience; onClos
             ? 'Checking who can receive it…'
             : count.isError
               ? count.error.message
-              : reachable === 0
-                ? 'Nobody here can receive a push: notifications are off, or the app was removed.'
-                : `${formatNumber(reachable)} of ${formatNumber(selected)} can receive it.`}
+              : audienceSentence(count.data)}
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -220,6 +220,12 @@ function MessageDialog({ audience, onClose }: { audience: DialogAudience; onClos
               ))}
             </SelectContent>
           </Select>
+          {draft.target === 'store' ? (
+            <p className="text-xs text-muted-foreground">
+              Inside the app, only people below the latest version set on App versions see it. Older
+              apps open Home from the push.
+            </p>
+          ) : null}
         </div>
 
         <div className="grid gap-2">
@@ -307,7 +313,7 @@ function MessageDialog({ audience, onClose }: { audience: DialogAudience; onClos
           <Button disabled={!canSend} onClick={() => void send('send')}>
             {busy === 'send'
               ? 'Sending…'
-              : `Send to ${formatNumber(reachable)} ${reachable === 1 ? 'person' : 'people'}`}
+              : `Send to ${formatNumber(selected)} ${selected === 1 ? 'person' : 'people'}`}
           </Button>
         </DialogFooter>
       </DialogContent>

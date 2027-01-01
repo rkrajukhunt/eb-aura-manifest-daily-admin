@@ -64,7 +64,7 @@ export function MessagesCard() {
     { id: 'sent', header: 'Sent', cell: ({ row }) => formatNumber(row.original.sent), meta: num },
     {
       id: 'unreachable',
-      header: 'Can’t be reached',
+      header: 'No push',
       cell: ({ row }) => formatNumber(row.original.unreachable),
       meta: num,
     },
@@ -72,6 +72,19 @@ export function MessagesCard() {
       id: 'failed',
       header: 'Failed',
       cell: ({ row }) => formatNumber(row.original.failed),
+      meta: num,
+    },
+    {
+      id: 'read',
+      header: 'Read',
+      cell: ({ row: { original: m } }) => (
+        <span className="grid leading-tight">
+          {formatNumber(m.read)}
+          <span className="text-xs text-muted-foreground">
+            {formatNumber(m.opened)} tapped, {formatNumber(m.seen)} in app
+          </span>
+        </span>
+      ),
       meta: num,
     },
     {
@@ -109,7 +122,7 @@ export function MessagesCard() {
   return (
     <SectionCard
       title="Messages you sent"
-      description="Newest 30. Sent means the push service accepted it, not that the phone showed it."
+      description="Newest 30. Sent means the push service accepted it, not that the phone showed it. Read counts only app versions with in-app messages."
       flush
     >
       {query.isPending ? (
