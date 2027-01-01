@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import {
   addProgress,
+  audienceSentence,
   BODY_MAX,
   draftProblem,
   MESSAGE_TEMPLATES,
@@ -24,6 +25,12 @@ describe('admin messages', () => {
     assert.ok(draftProblem({ ...draft, body: 'x'.repeat(BODY_MAX + 1) }));
   });
 
+  it('says who gets the push and who reads it in the app', () => {
+    assert.equal(audienceSentence({ selected: 3, reachable: 3 }), '3 of 3 can get the push.');
+    assert.match(audienceSentence({ selected: 3, reachable: 1 }), /^1 of 3 .* The others see it/);
+    assert.match(audienceSentence({ selected: 3, reachable: 0 }), /^No push: .* They see it/);
+  });
+
   it('adds steps up and keeps the latest number waiting', () => {
     const start = { sent: 0, failed: 0, unreachable: 0, remaining: 150 };
     const one = addProgress(start, {
@@ -43,6 +50,6 @@ describe('admin messages', () => {
       paused: false,
     });
     assert.deepEqual(two, { sent: 130, failed: 1, unreachable: 19, remaining: 0 });
-    assert.equal(resultSentence(two), "Sent to 130 · 19 can't be reached · 1 failed");
+    assert.equal(resultSentence(two), 'Sent to 130 · 19 without a push · 1 failed');
   });
 });
