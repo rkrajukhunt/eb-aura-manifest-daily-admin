@@ -8,6 +8,7 @@ import { KeyValues, Time, UserCell } from '@/components/admin/display';
 import { EmptyState } from '@/components/admin/empty-state';
 import { FilterBar, FilterSelect, RangeTabs } from '@/components/admin/filters';
 import { CardFooterPager } from '@/components/admin/list-rows';
+import { SendMessageButton } from '@/components/admin/message-dialog';
 import { PageBody, PageHeader } from '@/components/admin/page-header';
 import { QueryError } from '@/components/admin/query-error';
 import { SectionCard } from '@/components/admin/section-card';
@@ -29,6 +30,8 @@ import {
 } from '@/lib/notifications';
 import type { NotificationsResult } from '@/lib/queries';
 import { notificationsQuery } from '@/queries/notifications';
+
+import { MessagesCard } from './messages-card';
 
 const KEYS = ['range', 'kind', 'page'] as const;
 const num = { className: 'text-right tabular-nums' };
@@ -54,7 +57,9 @@ export function NotificationsView() {
       <PageHeader
         title="Notifications"
         description="Pushes we sent and how many were opened. Delivery receipts aren't stored, so a push that never arrived looks the same as one that wasn't opened. Recent sends read low until people have had time to open them."
+        actions={<SendMessageButton label="Send to all users" audience={{ kind: 'all' }} />}
       />
+      <MessagesCard />
       <RangeTabs
         label="Range"
         value={params.range}

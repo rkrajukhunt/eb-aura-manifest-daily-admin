@@ -9,6 +9,7 @@ import type {
   PurgeMode,
   PurgeOptions,
 } from './test-users';
+import type { AudienceCount, MessageAudience, MessageDraft, SendProgress } from './messages';
 import type { AdminBed } from './music';
 import type { RefundQuotes } from './refunds';
 import type { AdminVoice, InworldLibraryVoice, Vendor, VendorStatus } from './voices';
@@ -252,6 +253,31 @@ export interface AdsSyncResult {
 /** Pulls Meta Insights (28 days) and RevenueCat metrics (35 days) now (Ads page). */
 export function syncAds(): Promise<AdsSyncResult> {
   return call('POST', 'ads/sync');
+}
+
+// ── Push messages (2027-01-01) ───────────────────────────────────────────────
+
+/** How many were chosen and how many can receive a push. No ids means everyone. */
+export function messageAudience(userIds?: string[]): Promise<AudienceCount> {
+  return call('POST', 'messages/audience', userIds ? { userIds } : {});
+}
+
+/** Saves a message and its recipients. Nothing is sent until `sendNextMessages`. */
+export function createMessage(
+  input: MessageDraft & {
+    id: string;
+    audience: MessageAudience;
+    userIds?: string[];
+    confirm?: string;
+    actor: string;
+  },
+): Promise<{ id: string }> {
+  return call('POST', 'messages', input);
+}
+
+/** Sends to the next 100 people waiting. */
+export function sendNextMessages(id: string): Promise<SendProgress> {
+  return call('POST', `messages/${encodeURIComponent(id)}/send`);
 }
 
 // ── Library (2026-12-04) ─────────────────────────────────────────────────────

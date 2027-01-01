@@ -37,6 +37,7 @@ export const NOTIF_KIND_LABELS: Record<string, string> = {
   trial_reminder: 'Trial ending reminder',
   renewal_reminder: 'Renewal reminder',
   winback: 'Win-back',
+  admin_message: 'Message from the admin panel',
 };
 
 export function notifKindLabel(kind: string): string {
